@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSX 3 Save Converter - GameCube to Xbox</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem 1rem 4rem;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #101418; color: #e8ecef; line-height: 1.55;
+  }
+  main { max-width: 44rem; margin: 0 auto; }
+  h1 { font-size: 1.7rem; margin: 0 0 0.25rem; }
+  h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
+  p, li { color: #c9d1d9; }
+  .sub { color: #8b98a5; margin-top: 0; }
+  .warn {
+    border: 1px solid #8a6d1d; background: #241d08; color: #f0d48a;
+    border-radius: 8px; padding: 0.75rem 1rem; margin: 1.25rem 0;
+  }
+  .warn p { color: #f0d48a; margin: 0.25rem 0; }
+  #drop {
+    border: 2px dashed #3d444d; border-radius: 10px; padding: 2.2rem 1rem;
+    text-align: center; color: #8b98a5; cursor: pointer; margin: 1.5rem 0 1rem;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  #drop.over { border-color: #58a6ff; background: #16202c; color: #e8ecef; }
+  #drop strong { color: #e8ecef; }
+  button {
+    font: inherit; padding: 0.6rem 1.4rem; border-radius: 8px; border: 0;
+    background: #1f6feb; color: #fff; cursor: pointer;
+  }
+  button:disabled { background: #30363d; color: #8b98a5; cursor: default; }
+  #status { margin-top: 1rem; white-space: pre-wrap; font-size: 0.95rem; }
+  #status .err { color: #ff7b72; }
+  #status .ok { color: #3fb950; }
+  #status .note { color: #d29922; }
+  code { background: #1c2128; padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+  a { color: #58a6ff; }
+  footer { margin-top: 3rem; color: #8b98a5; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SSX 3 Save Converter</h1>
+  <p class="sub">GameCube (.gci) to Xbox / SSX3NX format. Runs entirely in your browser: your save file is never uploaded anywhere.</p>
+
+  <div class="warn">
+    <p><strong>Experimental.</strong> This converter is built from a format analysis of two sample saves. The first converted save may not load, and some values may come out wrong. That is expected at this stage.</p>
+    <p><strong>Back up your existing Xbox / SSX3NX save first.</strong> Do not overwrite the only copy of a save you care about.</p>
+  </div>
+
+  <div id="drop" tabindex="0" role="button" aria-label="Choose a .gci file">
+    <strong>Drop a .gci file here</strong><br>or click to pick one
+    <input type="file" id="file" accept=".gci" hidden>
+  </div>
+  <button id="convert" disabled>Convert and download the Xbox save (.zip)</button>
+  <div id="status" aria-live="polite"></div>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>An SSX 3 GameCube save in .gci format (for example one exported from a memory card, or a save file for the GameCube version). The internal card file must be <code>game1.ssx</code>.</li>
+    <li>Your own copy of SSX 3 for the original Xbox (PAL / European version for SSX3NX). This tool converts save data only; it contains no game data.</li>
+    <li>A place to put the result: the SSX3NX Switch port, or the PC recompilation, wherever that build keeps its <code>UDATA</code> folder.</li>
+  </ul>
+
+  <h2>How to use the result</h2>
+  <p>The download is a zip containing a <code>UDATA/4541003c/...</code> folder tree, the same layout a real Xbox SSX 3 save uses. Unzip it and copy the <code>UDATA</code> folder into the save location of your port or recomp build, next to any existing saves. Keep your backup until you have seen the converted save load in the game.</p>
+
+  <h2>How it works</h2>
+  <p>A GameCube save stores ten fixed size rider records (3,976 bytes each). The profile name sits at the start of the first record, and each record even keeps its money as a plain text digit string. The Xbox version stores the same kind of data in the same size class (a real Xbox <code>Data.ssx</code> is about 39.7 KB), but the GameCube is big-endian and the Xbox is little-endian, so the numbers have to be byte swapped field by field while text and single byte fields are left alone.</p>
+  <p>This page extracts the ten records from the .gci file, applies that swap, and packages the result as an Xbox <code>UDATA</code> save folder (with generated meta files and placeholder icon files) inside a zip. The full format notes, including what is proven and what is still a guess, are in <a href="https://github.com/StarkillerVv/ssx3-save-converter/blob/main/FORMAT.md">FORMAT.md</a> in the <a href="https://github.com/StarkillerVv/ssx3-save-converter">source repo</a>.</p>
+
+  <h2>Known unknowns</h2>
+  <ul>
+    <li>A real Xbox signs its saves. Whether SSX3NX or the recomp checks that signature is untested; a converted save may be reported as damaged.</li>
+    <li>The tested GameCube save is the North America release and the Xbox game used by SSX3NX is the PAL release. Region differences in the save layout, if any, are unknown.</li>
+    <li>Some fields inside the records are packed bitfields. The converter swaps them as whole 32 bit words, which is the most plausible reading, not a proven one.</li>
+    <li>The icon files in the zip are blank placeholders generated by the page, not the game's real icon art.</li>
+  </ul>
+  <p>The first real test is loading a converted save in the game. If you try it, a report of what happened (loaded, damaged, wrong values) is genuinely useful.</p>
+
+  <footer>
+    <p>Unofficial fan tool. Not affiliated with EA. SSX is a trademark of Electronic Arts. No game data or save data is included in this page; bring your own save and your own copy of the game.</p>
+  </footer>
+</main>
+
+<script src="converter.js"></script>
+<script>
+(function () {
+  var drop = document.getElementById('drop');
+  var fileInput = document.getElementById('file');
+  var button = document.getElementById('convert');
+  var status = document.getElementById('status');
+  var currentBytes = null;
+  var currentInfo = null;
+
+  function setStatus(html) { status.innerHTML = html; }
+
+  function describe(result) {
+    var lines = [];
+    lines.push('<span class="ok">Valid SSX 3 GameCube save.</span>');
+    lines.push('Profile name: ' + escapeHtml(result.profileName));
+    result.warnings.forEach(function (w) {
+      lines.push('<span class="note">Note: ' + escapeHtml(w) + '</span>');
+    });
+    return lines.join('\n');
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function handleFile(file) {
+    currentBytes = null;
+    currentInfo = null;
+    button.disabled = true;
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var bytes = new Uint8Array(reader.result);
+        var info = SSX3Converter.buildXboxSave(bytes);
+        currentBytes = bytes;
+        currentInfo = info;
+        setStatus(describe(info));
+        button.disabled = false;
+      } catch (err) {
+        setStatus('<span class="err">' + escapeHtml(err.message) + '</span>');
+      }
+    };
+    reader.onerror = function () {
+      setStatus('<span class="err">Could not read that file.</span>');
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  drop.addEventListener('click', function () { fileInput.click(); });
+  drop.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+  });
+  fileInput.addEventListener('change', function () { handleFile(fileInput.files[0]); });
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+  });
+  drop.addEventListener('drop', function (e) {
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    handleFile(file);
+  });
+
+  button.addEventListener('click', function () {
+    if (!currentBytes || !currentInfo) return;
+    var zip = SSX3Converter.makeZip(currentInfo.files);
+    var blob = new Blob([zip], { type: 'application/zip' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'ssx3-xbox-save.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    setStatus(describe(currentInfo) + '\n<span class="ok">Downloaded ssx3-xbox-save.zip.</span> Unzip it and copy the UDATA folder into your port or recomp save location. Keep your backup until the save has loaded in the game.');
+  });
+})();
+</script>
+</body>
+</html>
