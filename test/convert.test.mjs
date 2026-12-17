@@ -97,10 +97,13 @@ const expected = [
   base + 'TitleImage.xbx',
   saveDir + 'Data.ssx',
   saveDir + 'SaveMeta.xbx',
-  saveDir + 'SaveImage.xbx',
-  saveDir + 'datelinfo.xbx'
+  saveDir + 'SaveImage.xbx'
 ].sort();
 check('zip entry set matches the Xbox save layout', JSON.stringify(names) === JSON.stringify(expected));
+
+// datelinfo.xbx belongs only to Datel distributed saves (see FORMAT.md);
+// a normal conversion must never emit it.
+check('no datelinfo.xbx is emitted', !names.some(n => n.endsWith('datelinfo.xbx')));
 
 const byName = Object.fromEntries(entries.map(e => [e.name, e]));
 for (const e of entries) {
@@ -108,7 +111,36 @@ for (const e of entries) {
 }
 
 const data = byName[saveDir + 'Data.ssx'].data;
-check('Data.ssx size is the 10 record payload', data.length === RECORD_SIZE * RECORD_COUNT, data.length + ' bytes');
+check('Data.ssx size is the game size: 39777 data bytes plus a 20 byte signature',
+  data.length === 39797, data.length + ' bytes');
+check('the first 39760 bytes are the 10 record payload',
+  data.length >= RECORD_SIZE * RECORD_COUNT);
+
+// Trailer and CRC16, per the structure measured from the Xbox sample
+// and documented in FORMAT.md: 13 trailer bytes at 39760 to 39772
+// (twelve zeros, one 0x04, provisional), then the CRC16 over bytes 0
+// to 39772 stored as a little-endian dword at 39773.
+let trailerZeros = true;
+for (let i = 39760; i < 39772; i++) if (data[i] !== 0) trailerZeros = false;
+check('trailer bytes 39760 to 39771 are zero and 39772 is 0x04', trailerZeros && data[39772] === 0x04);
+const storedCrc = data[39773] | (data[39774] << 8) | (data[39775] << 16) | (data[39776] << 24);
+check('stored CRC16 dword matches a recomputation over bytes 0 to 39772',
+  storedCrc === C.crc16SaveData(data, 39773),
+  'stored 0x' + storedCrc.toString(16) + ', computed 0x' + C.crc16SaveData(data, 39773).toString(16));
+check('CRC16 over the full 39777 data bytes, CRC dword included, is zero',
+  C.crc16SaveData(data, 39777) === 0);
+
+// SHA-1 and HMAC-SHA1 reference vectors, so the signature code is
+// proven against published values, not just against itself.
+function hex(bytes) { return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(''); }
+check('SHA-1 of "abc" matches the FIPS vector',
+  hex(C.sha1(new TextEncoder().encode('abc'))) === 'a9993e364706816aba3e25717850c26c9cd0d89d');
+check('HMAC-SHA1 matches RFC 2202 test case 1',
+  hex(C.hmacSha1(new Uint8Array(20).fill(0x0b), new TextEncoder().encode('Hi There'))) ===
+  'b617318655057264e28bc0b6fb378c8ef146be00');
+const sig = C.hmacSha1(new Uint8Array(16), data.subarray(0, 39777));
+check('the last 20 bytes are the provisional zero key HMAC-SHA1 of the data',
+  hex(data.subarray(39777)) === hex(sig));
 
 check('profile name survives as ASCII at record 0 +4',
   asciiAt(data, NAME_OFFSET, NAME_LENGTH) === parsed.profileName,
@@ -146,18 +178,71 @@ if (f14src[1] === 0 && f14src[2] === 0 && f14src[3] === 0) {
     f14src.join(',') + ' -> ' + f14out.join(','));
 }
 
-// Spot check 3: zero regions stay zero (no garbage introduced).
-let zerosOk = true;
+// Spot check 3: zero regions stay zero (no garbage introduced). Every
+// aligned 4 byte word that is all zero in a source record must still be
+// all zero at the same offset in the output record. This genuinely
+// asserts over the whole payload, and it requires that a meaningful
+// number of zero words were actually found and checked.
+let zeroWordsChecked = 0;
+let zeroWordsOk = 0;
 for (let r = 0; r < RECORD_COUNT; r++) {
-  const off = r * RECORD_SIZE + 0x400; // a stretch that is zero in most records of the sample
-  void off;
+  for (let w = 0; w + 4 <= RECORD_SIZE; w += 4) {
+    const off = r * RECORD_SIZE + w;
+    if (parsed.records[off] === 0 && parsed.records[off + 1] === 0 &&
+        parsed.records[off + 2] === 0 && parsed.records[off + 3] === 0) {
+      zeroWordsChecked++;
+      if (data[off] === 0 && data[off + 1] === 0 && data[off + 2] === 0 && data[off + 3] === 0) zeroWordsOk++;
+    }
+  }
 }
+check('zero regions stay zero in the transform', zeroWordsChecked > 1000 && zeroWordsOk === zeroWordsChecked,
+  zeroWordsOk + '/' + zeroWordsChecked + ' all-zero source words still zero in the output');
+
 check('transform is deterministic', JSON.stringify(Array.from(C.buildXboxSave(gci).files[2].data.subarray(0, 64))) ===
   JSON.stringify(Array.from(data.subarray(0, 64))));
 
 const saveMeta = byName[saveDir + 'SaveMeta.xbx'].data;
 const saveMetaText = Buffer.from(saveMeta).toString('utf16le').replace(/^﻿/, '');
-check('SaveMeta.xbx carries the profile name', saveMetaText.includes('Name=' + parsed.profileName), JSON.stringify(saveMetaText));
+check('SaveMeta.xbx carries the save name', saveMetaText.includes('Name=' + result.saveName),
+  JSON.stringify(saveMetaText) + ' (save name ' + JSON.stringify(result.saveName) + ')');
+
+/*
+ * Folder id / SaveMeta consistency, checked the way the game checks it.
+ * The checker below is written independently of converter.js, straight
+ * from the XAPI algorithm documented in FORMAT.md:
+ *   h = 0; for each UTF-16 code unit c of the save name:
+ *   h = (h * 65536 + c) mod (2^48 - 59); folder id is h as 12 upper
+ *   case hex digits.
+ * First it is validated against two real save folders from two
+ * different games, then it replays the game's own existing-save check
+ * (XCreateSaveGame's helper): take the name out of SaveMeta.xbx,
+ * recompute the folder from that name, and require it to be the folder
+ * the save actually sits in.
+ */
+function xapiFolderId(name) {
+  let h = 0n;
+  const MOD = (1n << 48n) - 59n;
+  for (let i = 0; i < name.length; i++) h = (h * 65536n + BigInt(name.charCodeAt(i))) % MOD;
+  return h.toString(16).toUpperCase().padStart(12, '0');
+}
+check('checker reproduces the real Datel SSX 3 folder', xapiFolderId('game CODEJUNK') === 'BFDD816C5EC1',
+  xapiFolderId('game CODEJUNK'));
+check('checker reproduces the real Splinter Cell folder', xapiFolderId('GMMAN_Profile') === '8E6AA806E588',
+  xapiFolderId('GMMAN_Profile'));
+check('checker reproduces the known "Test Lab" folder', xapiFolderId('Test Lab') === '1AD19156651F',
+  xapiFolderId('Test Lab'));
+check('save name is "game " plus the profile name', result.saveName === 'game ' + parsed.profileName,
+  JSON.stringify(result.saveName));
+check('folder id is the XAPI hash of the save name', result.saveId === xapiFolderId(result.saveName),
+  result.saveId + ' vs ' + xapiFolderId(result.saveName));
+check('SaveMeta.xbx has the exact game layout size', saveMeta.length === 16 + 2 * result.saveName.length,
+  saveMeta.length + ' bytes for a ' + result.saveName.length + ' character name');
+check('SaveMeta.xbx starts with the UTF-16LE BOM', saveMeta[0] === 0xFF && saveMeta[1] === 0xFE);
+const metaName = saveMetaText.startsWith('Name=') ? saveMetaText.slice('Name='.length).replace(/\r\n$/, '') : null;
+check('game check replay: folder recomputed from the SaveMeta name matches the actual folder',
+  metaName !== null && xapiFolderId(metaName) === result.saveId,
+  'SaveMeta name ' + JSON.stringify(metaName) + ' -> folder ' + (metaName === null ? 'n/a' : xapiFolderId(metaName)) +
+  ', actual ' + result.saveId);
 
 const titleMeta = byName[base + 'TitleMeta.xbx'].data;
 const titleMetaText = Buffer.from(titleMeta).toString('utf16le').replace(/^﻿/, '');

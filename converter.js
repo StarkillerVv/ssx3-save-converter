@@ -64,19 +64,29 @@
   function isDigit(c) { return c >= 0x30 && c <= 0x39; }
   function isPrintable(c) { return c >= 0x20 && c <= 0x7E; }
 
-  // FNV-1a 32 bit, used only to derive a stable save folder id.
-  function fnv1a(bytes) {
-    var h = 0x811c9dc5;
-    for (var i = 0; i < bytes.length; i++) {
-      h ^= bytes[i];
-      h = (h * 0x01000193) >>> 0;
+  /*
+   * The Xbox XAPI save folder id for a save name, exactly as
+   * XCreateSaveGame computes it (verified against the SSX3NX
+   * save_repair.c notes and reproduced bit for bit against two real
+   * save folders from two different games; see FORMAT.md):
+   *
+   *   h = 0
+   *   for each UTF-16 code unit c of the save name, in order, with no
+   *   terminator and no length prefix:
+   *     h = (h * 65536 + c) mod (2^48 - 59)
+   *   folder id = h as exactly 12 upper case hex digits, zero padded
+   *
+   * The accumulator reaches 2^64 before the reduction, past the exact
+   * integer range of a JS number, so this uses BigInt.
+   */
+  var SAVE_ID_MODULUS = (1n << 48n) - 59n;
+  function xapiSaveId(saveName) {
+    var h = 0n;
+    for (var i = 0; i < saveName.length; i++) {
+      h = (h * 65536n + BigInt(saveName.charCodeAt(i))) % SAVE_ID_MODULUS;
     }
-    return h >>> 0;
-  }
-
-  function hex32(n) {
-    var s = (n >>> 0).toString(16).toUpperCase();
-    while (s.length < 8) s = '0' + s;
+    var s = h.toString(16).toUpperCase();
+    while (s.length < 12) s = '0' + s;
     return s;
   }
 
@@ -255,6 +265,116 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Data.ssx framing: trailer, CRC16, signature                         *
+   * ------------------------------------------------------------------ *
+   * A game written Data.ssx is 39,797 bytes: 39,777 bytes of data plus
+   * a 20 byte signature. The data is the ten records (39,760 bytes), a
+   * 13 byte trailer, and a CRC16 stored in a little-endian dword in
+   * the last 4 data bytes. All of this is measured from the Datel
+   * sample and confirmed by the SSX3NX source (options_autoload.c
+   * gives the game data size as 0x9B61 = 39,777 with a 20 byte
+   * signature after the data); see FORMAT.md.
+   *
+   * The trailer in the only Xbox sample is twelve 0x00 bytes then one
+   * 0x04 byte. Whether those bytes vary with the profile is unknown;
+   * the sample's values are emitted provisionally.
+   *
+   * The CRC16 (reflected polynomial 0xA001, initial value 0xFBEA, no
+   * final xor) covers data bytes 0 to 39,772 and is verified against
+   * the sample: it reproduces the sample's stored value 0xB7DA.
+   *
+   * The signature is an HMAC-SHA1 over the 39,777 data bytes. Which
+   * key and construction SSX3NX accepts is NOT proven: the recomp
+   * toolkit zeroes the kernel signature keys and other xboxrecomp
+   * ports accept zero key HMAC signatures, so this emits the single
+   * pass HMAC-SHA1 under a 16 byte all zero key as the provisional
+   * candidate. The double HMAC zero key form is the next candidate if
+   * hardware rejects this one. See FORMAT.md.
+   */
+
+  var DATA_SS_SIZE = 39777; // 0x9B61 bytes of data
+  var SIGNATURE_SIZE = 20;
+
+  function crc16SaveData(bytes, endExclusive) {
+    var crc = 0xFBEA;
+    for (var i = 0; i < endExclusive; i++) {
+      crc ^= bytes[i];
+      for (var b = 0; b < 8; b++) {
+        crc = (crc & 1) ? ((crc >> 1) ^ 0xA001) : (crc >> 1);
+      }
+    }
+    return crc & 0xFFFF;
+  }
+
+  // SHA-1 (FIPS 180-1), plain implementation over a Uint8Array.
+  function sha1(bytes) {
+    var ml = bytes.length;
+    var total = (((ml + 8) >> 6) + 1) << 6;
+    var buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[ml] = 0x80;
+    var dv = new DataView(buf.buffer);
+    dv.setUint32(total - 4, ml * 8, false);
+    dv.setUint32(total - 8, Math.floor(ml / 0x20000000), false);
+    var h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    var w = new Int32Array(80);
+    function rol(x, n) { return (x << n) | (x >>> (32 - n)); }
+    for (var off = 0; off < total; off += 64) {
+      for (var t = 0; t < 16; t++) w[t] = dv.getInt32(off + t * 4, false);
+      for (t = 16; t < 80; t++) w[t] = rol(w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16], 1);
+      var a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (t = 0; t < 80; t++) {
+        var f, k;
+        if (t < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+        else if (t < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if (t < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        var tmp = (rol(a, 5) + f + e + k + w[t]) | 0;
+        e = d; d = c; c = rol(b, 30); b = a; a = tmp;
+      }
+      h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0; h4 = (h4 + e) | 0;
+    }
+    var out = new Uint8Array(20);
+    var odv = new DataView(out.buffer);
+    odv.setInt32(0, h0, false); odv.setInt32(4, h1, false); odv.setInt32(8, h2, false);
+    odv.setInt32(12, h3, false); odv.setInt32(16, h4, false);
+    return out;
+  }
+
+  function hmacSha1(key, data) {
+    var k = key;
+    if (k.length > 64) k = sha1(k);
+    var block = new Uint8Array(64);
+    block.set(k);
+    var inner = new Uint8Array(64 + data.length);
+    var outer = new Uint8Array(64 + 20);
+    for (var i = 0; i < 64; i++) {
+      inner[i] = block[i] ^ 0x36;
+      outer[i] = block[i] ^ 0x5C;
+    }
+    inner.set(data, 64);
+    outer.set(sha1(inner), 64);
+    return sha1(outer);
+  }
+
+  // Records + trailer + CRC dword + signature = the full Data.ssx.
+  function buildDataSsx(recordsData) {
+    var out = new Uint8Array(DATA_SS_SIZE + SIGNATURE_SIZE);
+    out.set(recordsData, 0);
+    // Trailer: twelve zero bytes (already zero) and one 0x04 byte at
+    // data offset 39,772, matching the only Xbox sample, provisional.
+    out[39772] = 0x04;
+    var crc = crc16SaveData(out, 39773);
+    out[39773] = crc & 0xFF;
+    out[39774] = (crc >> 8) & 0xFF;
+    out[39775] = 0;
+    out[39776] = 0;
+    var sig = hmacSha1(new Uint8Array(16), out.subarray(0, DATA_SS_SIZE));
+    out.set(sig, DATA_SS_SIZE);
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ *
    * Xbox packaging                                                      *
    * ------------------------------------------------------------------ */
 
@@ -296,14 +416,22 @@
     return out;
   }
 
-  // The Xbox names a save folder with a 12 character hex id derived from
-  // the save. The exact derivation the console uses is not reproduced
-  // here; this builds a stable id from the profile name and the save
-  // contents so repeated conversions of the same save agree.
-  function deriveSaveId(profileName, records) {
-    var h1 = fnv1a(asciiBytes(profileName));
-    var h2 = fnv1a(records);
-    return (hex32(h1) + hex32(h2)).slice(0, 12);
+  /*
+   * The save name SSX 3 itself uses for a game save is "game " plus
+   * the profile name. That form is proven by the one genuine Xbox
+   * SSX 3 save available (the Datel package): its SaveMeta name is
+   * "game CODEJUNK", its folder is the XAPI hash of that full string,
+   * and its Data.ssx starts with the profile token. The folder id is
+   * the XAPI hash of the save name, and SaveMeta.xbx must carry that
+   * same name: when the game opens an existing save, XCreateSaveGame
+   * recomputes the folder from the name it asks for and compares the
+   * Name= field inside that folder's SaveMeta.xbx against it; a
+   * mismatch is error 0x491, "save data is unusable". The save
+   * contents play no part in the id, so two saves for the same
+   * profile name share one folder, as they do on the console.
+   */
+  function saveNameFor(profileName) {
+    return 'game ' + profileName;
   }
 
   /*
@@ -315,35 +443,32 @@
    *   UDATA/4541003c/<save id>/Data.ssx
    *   UDATA/4541003c/<save id>/SaveMeta.xbx
    *   UDATA/4541003c/<save id>/SaveImage.xbx
-   *   UDATA/4541003c/<save id>/datelinfo.xbx
+   *
+   * No datelinfo.xbx is emitted: that file only exists in saves
+   * distributed by Datel (Action Replay packages), not in saves the
+   * game itself writes. See FORMAT.md.
    *
    * Returns { files: [{path, data}], profileName, saveId, warnings }.
    */
   function buildXboxSave(input) {
     var parsed = parseGci(input);
-    var dataSsx = transformRecords(parsed.records);
-    var saveId = deriveSaveId(parsed.profileName, parsed.records);
+    var dataSsx = buildDataSsx(transformRecords(parsed.records));
+    var saveName = saveNameFor(parsed.profileName);
+    var saveId = xapiSaveId(saveName);
     var base = 'UDATA/' + TITLE_ID + '/';
     var saveDir = base + saveId + '/';
-
-    var datelinfo =
-      'Savename=' + parsed.profileName.replace(/ /g, '%20') + '\r\n' +
-      'Description=Converted%20from%20a%20GameCube%20save%20by%20ssx3-save-converter\r\n' +
-      'Date=\r\n' +
-      'Creator=ssx3-save-converter\r\n' +
-      'CreatorEmail=\r\n';
 
     var files = [
       { path: base + 'TitleMeta.xbx', data: utf16leWithBom('TitleName=SSX 3\r\n') },
       { path: base + 'TitleImage.xbx', data: makeXpr0(10240) },
       { path: saveDir + 'Data.ssx', data: dataSsx },
-      { path: saveDir + 'SaveMeta.xbx', data: utf16leWithBom('Name=' + parsed.profileName + '\r\n') },
-      { path: saveDir + 'SaveImage.xbx', data: makeXpr0(4096) },
-      { path: saveDir + 'datelinfo.xbx', data: asciiBytes(datelinfo) }
+      { path: saveDir + 'SaveMeta.xbx', data: utf16leWithBom('Name=' + saveName + '\r\n') },
+      { path: saveDir + 'SaveImage.xbx', data: makeXpr0(4096) }
     ];
     return {
       files: files,
       profileName: parsed.profileName,
+      saveName: saveName,
       saveId: saveId,
       warnings: parsed.warnings
     };
@@ -425,6 +550,12 @@
     transformRecord: transformRecord,
     transformRecords: transformRecords,
     buildXboxSave: buildXboxSave,
+    buildDataSsx: buildDataSsx,
+    crc16SaveData: crc16SaveData,
+    sha1: sha1,
+    hmacSha1: hmacSha1,
+    xapiSaveId: xapiSaveId,
+    saveNameFor: saveNameFor,
     makeZip: makeZip,
     crc32: crc32,
     constants: {

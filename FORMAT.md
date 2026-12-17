@@ -74,23 +74,45 @@ UDATA/4541003c/                  (4541003c is the SSX 3 title id)
 ```
 
 The sample Xbox save is a Datel "Power Save" downloaded from
-CodeJunkies, and its `Data.ssx` is Datel's own packaging, not the raw
-file the game writes: it starts with the ASCII marker `CODEJUNK`, the
-save is named "game CODEJUNK" in its own meta file, and the payload is a
-series of variable length sections (per rider anchors repeat at roughly,
-but not exactly, 3,976 byte intervals, varying by up to about 18 bytes).
-Because of that, the sample cannot be used to derive the raw Xbox record
-layout field by field. This is stated plainly because it limits what the
-converter can promise.
+CodeJunkies. An earlier version of this document described its
+`Data.ssx` as Datel's own variable length packaging. That was wrong,
+and the sample itself refutes it: the rider records in it are fixed
+size, start at offset 0, and repeat at exactly 3,976 byte intervals
+(a 100+ byte zero run sits at record offset 3,118 in all ten records,
+and the one ASCII money string sits exactly on the 3,976 grid).
+Datel's touches are only these: the first 8 bytes are overwritten
+with the ASCII marker `CODEJUNK`, and the file was then re-checksummed
+and re-signed (its internal CRC16 verifies over the file including
+the `CODEJUNK` bytes, so the stamp went on before the checksum). The
+save is named "game CODEJUNK" in its own meta file. So the sample IS
+the game's own layout, and it pins the `Data.ssx` structure:
+
+| Data offset | Size | Content |
+| ----------- | ---- | ------- |
+| 0 to 39,759 | 39,760 | Ten rider records, 3,976 bytes each |
+| 39,760 to 39,772 | 13 | Trailer: twelve 0x00 bytes, then one byte 0x04 |
+| 39,773 to 39,776 | 4 | CRC16 in a little-endian dword |
+| 39,777 to 39,796 | 20 | Save signature (HMAC-SHA1), after the data |
+
+The data size is confirmed by the SSX3NX source: `options_autoload.c`
+states a game save is 0x9B61 (39,777) bytes of data with a 20 byte
+signature after it, 39,797 bytes total. The CRC16 scheme (reflected
+polynomial 0xA001, initial value 0xFBEA, no final xor, over data bytes
+0 to 39,772) is the one the same source documents for save data, and
+it verifies against the sample: it reproduces the stored value
+0xB7DA, and running it over all 39,777 data bytes, CRC dword
+included, yields 0.
 
 What can be said:
 
-- The size class matches. A complete Xbox save data file is about
-  39.7 KB; the ten GameCube records are 39,760 bytes.
-- The content is the same kind of data: per rider records with the same
-  features (an ASCII money string appears in the Xbox data too, at
-  0x1B73 in the sample, followed by the same kind of small paired values
-  that follow it in the GameCube records).
+- The size class matches. A complete Xbox save data file is 39,797
+  bytes; the ten GameCube records are the first 39,760 of them.
+- The content is the same kind of data: per rider records with the
+  same features (an ASCII money string appears in the Xbox data too,
+  followed by the same kind of small paired values that follow it in
+  the GameCube records). Note the alignment caveat under "Known
+  unknowns": at the anchors that can be checked, Xbox record fields
+  sit 4 bytes earlier than the GameCube fields.
 - The Xbox is little-endian where the GameCube is big-endian.
 
 ## The transform the converter applies
@@ -110,12 +132,27 @@ What can be said:
    - `xx xx 00 00` is treated as two big-endian 16 bit values and each
      half is swapped.
    - Anything else (packed 32 bit words) is reversed as a whole.
-5. Package the result as `Data.ssx` in the UDATA tree above. The meta
-   files are generated from the format (UTF-16LE text). The save folder
-   id is a stable 12 hex character value derived from the profile name
-   and the save contents. The two XPR0 images are generated placeholders
-   with blank texture data and a header laid out like the real ones;
-   they are not the game's icon art.
+5. Frame the records as a game written `Data.ssx`: append the 13
+   trailer bytes (the sample's values, provisional), compute the
+   CRC16 over the data and store it in the last data dword, then
+   append the 20 byte signature (currently the provisional zero key
+   HMAC-SHA1 candidate; see "Known unknowns").
+6. Package the result in the UDATA tree above. The meta files are
+   generated from the format (UTF-16LE text). The save folder id is
+   the Xbox XAPI id of the save name, computed exactly as
+   `XCreateSaveGame` computes it: starting from h = 0, for each
+   UTF-16 code unit c of the save name, h = (h * 65536 + c) mod
+   (2^48 - 59), printed as 12 upper case hex digits. SSX 3's save
+   name for a game save is "game " plus the profile name (proven by
+   the sample: name "game CODEJUNK", folder BFDD816C5EC1, which this
+   formula reproduces, as it reproduces real folders from other
+   games). `SaveMeta.xbx` carries that same name after `Name=`,
+   because opening an existing save recomputes the folder from the
+   name and compares the stored name against it; a mismatch is error
+   0x491, "save data is unusable". The save contents play no part in
+   the id. The two XPR0 images are generated placeholders with blank
+   texture data and a header laid out like the real ones; they are
+   not the game's icon art.
 
 The word classification in step 4 is a heuristic. The first two rules
 (text, and the two endian patterns that dominate the sample) are well
@@ -124,12 +161,35 @@ the most plausible reading, not proven facts.
 
 ## Known unknowns
 
-- **Xbox save signature.** A real Xbox signs game saves, and a save
-  whose signature does not check out is treated as damaged. The
-  signature covers data this converter produces, so a converted save
-  would not carry a valid console signature. Whether SSX3NX or the PC
-  recompilation verifies the signature at all is untested. If the save
-  is rejected as damaged, this is the most likely reason.
+- **Xbox save signature.** Data.ssx structure (measured, verified):
+  39,777 bytes of game data plus a 20 byte HMAC-SHA1 signature,
+  39,797 total. The data is ten 3,976 byte rider records from offset
+  0, a 13 byte trailer, and a CRC16 (reflected polynomial 0xA001,
+  seed 0xFBEA, over all preceding data bytes) stored in the data's
+  last dword. The CRC scheme and the 0x9B61 data size are confirmed
+  by the SSX3NX source (options_autoload.c) and the CRC verifies
+  against the Datel sample (0xB7DA). Open: the signature key and
+  construction SSX3NX accepts. The converter emits a single pass
+  HMAC-SHA1 under a 16 byte all zero key, because the recomp toolkit
+  zeroes the kernel signature keys and other xboxrecomp ports accept
+  zero key HMAC signatures; SSX 3's exact construction (single vs
+  double HMAC, and whether the XBE certificate key enters it) is
+  unproven until a save written by SSX3NX itself is available as a
+  test vector. The double HMAC zero key form is the next candidate.
+- **The trailer bytes.** The 13 trailer bytes are twelve zeros and a
+  0x04 in the only Xbox sample. Whether the 0x04 is a constant tag or
+  varies with the profile, and whether the twelve zero bytes ever
+  carry data, is unknown from one sample. The converter emits the
+  sample's values provisionally.
+- **Record alignment.** Xbox record fields sit 4 bytes earlier than
+  GameCube fields at the anchors that can be checked in both samples:
+  the money string (record offset +0xBEB on Xbox vs +0xBEF on
+  GameCube) and the long zero run (record offset 3,118 vs 3,122), in
+  all ten records on both sides. The exact point where the layouts
+  diverge, somewhere in roughly the first 16 bytes of the record, is
+  not pinned by the samples, and the converter's offset preserving
+  transform does not yet account for the shift. Fixing it needs a
+  save written by the game itself to locate the splice point.
 - **Region.** The GameCube sample is the North America release (GXBE).
   SSX3NX is built on the PAL (European) Xbox release. If the two
   regions differ in save layout, the conversion may load with wrong
@@ -139,12 +199,11 @@ the most plausible reading, not proven facts.
   nonzero field at file offset 0xE3E0. If a save stores real data there
   (for example a second profile or global progress), the converter
   currently drops it.
-- **Datel packaging.** Because the only Xbox sample is Datel wrapped,
-  the exact framing the Xbox game itself writes around its records is
-  not directly observed. The converter emits the bare transformed
-  records as `Data.ssx`, on the reasoning that the GameCube card file
-  holds the game's own bare data the same way. If the Xbox game expects
-  additional framing, the save will not load.
+- **Datel packaging.** Resolved: the Datel sample is the game's own
+  layout with an 8 byte `CODEJUNK` stamp at the start, re-checksummed
+  and re-signed afterwards (see "The Xbox save"). The framing the
+  game writes around its records is the trailer, CRC and signature
+  described above, and the converter now emits all three.
 - **Packed fields.** Bit packed regions inside a record may not survive
   a whole word reversal if their packing is not endian symmetric.
 

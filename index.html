@@ -68,7 +68,9 @@
   </ul>
 
   <h2>How to use the result</h2>
-  <p>The download is a zip containing a <code>UDATA/4541003c/...</code> folder tree, the same layout a real Xbox SSX 3 save uses. Unzip it and copy the <code>UDATA</code> folder into the save location of your port or recomp build, next to any existing saves. Keep your backup until you have seen the converted save load in the game.</p>
+  <p>The download is a zip containing a <code>UDATA/4541003c/...</code> folder tree, the same layout a real Xbox SSX 3 save uses.</p>
+  <p>For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/&lt;save id&gt;/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The conversion itself is still untested in game: if the game refuses the save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.</p>
+  <p>For the PC recompilation build, copy the <code>UDATA</code> folder into wherever that build keeps its saves, next to any existing saves. Keep your backup until you have seen the converted save load in the game.</p>
 
   <h2>How it works</h2>
   <p>A GameCube save stores ten fixed size rider records (3,976 bytes each). The profile name sits at the start of the first record, and each record even keeps its money as a plain text digit string. The Xbox version stores the same kind of data in the same size class (a real Xbox <code>Data.ssx</code> is about 39.7 KB), but the GameCube is big-endian and the Xbox is little-endian, so the numbers have to be byte swapped field by field while text and single byte fields are left alone.</p>

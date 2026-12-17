@@ -33,11 +33,12 @@ UDATA/4541003c/TitleImage.xbx
 UDATA/4541003c/<save id>/Data.ssx
 UDATA/4541003c/<save id>/SaveMeta.xbx
 UDATA/4541003c/<save id>/SaveImage.xbx
-UDATA/4541003c/<save id>/datelinfo.xbx
 ```
 
-Unzip it and copy the UDATA folder into the save location of SSX3NX or
-the PC recompilation build you use.
+For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/<save id>/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The conversion itself is still untested in game: if the game refuses the save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.
+
+For the PC recompilation build, copy the UDATA folder into wherever
+that build keeps its saves.
 
 ## Files in this repo
 
