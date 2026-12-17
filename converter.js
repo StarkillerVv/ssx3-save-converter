@@ -52,6 +52,7 @@
   // is a maxed attribute save. See FORMAT.md.
   var ATTRIBUTE_OFFSET = 0xBEF;
   var MONEY_OFFSET = ATTRIBUTE_OFFSET; // legacy name, kept for callers
+  var ATTRIBUTE_MAX_BYTE = 0x37; // 55 = attribute 11.0, the maximum
 
   // Xbox title id for SSX 3 (from the sample's UDATA folder name).
   var TITLE_ID = '4541003c';
@@ -321,6 +322,51 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Optional edit: max rider attributes                                 *
+   * ------------------------------------------------------------------ *
+   * The attribute block sits inside the +3020..+3062 span the
+   * transform copies byte for byte at minus 4 (GameCube +0xBEF to
+   * Xbox +0xBEB), so setting the bytes on the GameCube records before
+   * the transform is equivalent to setting them on the Xbox records
+   * after it. This applies them on the GameCube side, where the slot
+   * detection below reads the GameCube layout.
+   *
+   * Slot rule: a record is treated when it carries a real attribute
+   * block. Two kinds of record are left untouched: unused slots,
+   * which mark their name field with FF FF FF FF (the same marker
+   * the transform translates to zeros), and records whose attribute
+   * block is all zero, which carry no attributes to max. Every
+   * treated record gets 0x37 (attribute 11.0, the maximum) in all
+   * 7 attribute bytes.
+   */
+
+  function recordCarriesAttributes(rec) {
+    if (rec[NAME_OFFSET] === 0xFF && rec[NAME_OFFSET + 1] === 0xFF &&
+        rec[NAME_OFFSET + 2] === 0xFF && rec[NAME_OFFSET + 3] === 0xFF) {
+      return false; // unused slot marker
+    }
+    for (var i = 0; i < 7; i++) {
+      if (rec[ATTRIBUTE_OFFSET + i] !== 0) return true;
+    }
+    return false; // no attribute block present
+  }
+
+  // Returns { records, maxed }: a copy of the records with the
+  // attribute blocks maxed, and how many records were treated.
+  // The input array is never modified.
+  function applyMaxAttributes(records) {
+    var out = new Uint8Array(records);
+    var maxed = 0;
+    for (var r = 0; r < RECORD_COUNT; r++) {
+      var rec = out.subarray(r * RECORD_SIZE, (r + 1) * RECORD_SIZE);
+      if (!recordCarriesAttributes(rec)) continue;
+      for (var i = 0; i < 7; i++) rec[ATTRIBUTE_OFFSET + i] = ATTRIBUTE_MAX_BYTE;
+      maxed++;
+    }
+    return { records: out, maxed: maxed };
+  }
+
+  /* ------------------------------------------------------------------ *
    * Data.ssx framing: trailer, CRC16, signature                         *
    * ------------------------------------------------------------------ *
    * A game written Data.ssx is 39,797 bytes: 39,777 bytes of data plus
@@ -506,11 +552,26 @@
    * distributed by Datel (Action Replay packages), not in saves the
    * game itself writes. See FORMAT.md.
    *
-   * Returns { files: [{path, data}], profileName, saveId, warnings }.
+   * The optional second argument is an options object:
+   *   { maxAttributes: true } maxes the 7 rider attributes of every
+   *   record that carries a real attribute block before the transform
+   *   (see applyMaxAttributes). With no options, or with the option
+   *   off, the output is exactly the plain conversion.
+   *
+   * Returns { files: [{path, data}], profileName, saveId, warnings,
+   * attributesMaxed } where attributesMaxed is how many records the
+   * max attributes option treated (0 when the option is off).
    */
-  function buildXboxSave(input) {
+  function buildXboxSave(input, options) {
     var parsed = parseGci(input);
-    var dataSsx = buildDataSsx(transformRecords(parsed.records));
+    var records = parsed.records;
+    var attributesMaxed = 0;
+    if (options && options.maxAttributes) {
+      var applied = applyMaxAttributes(records);
+      records = applied.records;
+      attributesMaxed = applied.maxed;
+    }
+    var dataSsx = buildDataSsx(transformRecords(records));
     var saveName = saveNameFor(parsed.profileName);
     var saveId = xapiSaveId(saveName);
     var base = 'UDATA/' + TITLE_ID + '/';
@@ -528,7 +589,8 @@
       profileName: parsed.profileName,
       saveName: saveName,
       saveId: saveId,
-      warnings: parsed.warnings
+      warnings: parsed.warnings,
+      attributesMaxed: attributesMaxed
     };
   }
 
@@ -607,6 +669,7 @@
     parseGci: parseGci,
     transformRecord: transformRecord,
     transformRecords: transformRecords,
+    applyMaxAttributes: applyMaxAttributes,
     buildXboxSave: buildXboxSave,
     buildDataSsx: buildDataSsx,
     crc16SaveData: crc16SaveData,
@@ -624,6 +687,7 @@
       NAME_OFFSET: NAME_OFFSET,
       NAME_LENGTH: NAME_LENGTH,
       ATTRIBUTE_OFFSET: ATTRIBUTE_OFFSET,
+      ATTRIBUTE_MAX_BYTE: ATTRIBUTE_MAX_BYTE,
       MONEY_OFFSET: MONEY_OFFSET,
       TITLE_ID: TITLE_ID
     }

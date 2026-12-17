@@ -247,6 +247,20 @@ the samples (Xbox offsets are GameCube minus 4):
   (Acceleration, Edging, Speed, Spin, Stability, Toughness,
   Tricks) and is probable only; buying one named 0.2 increment in
   the port and diffing settles it.
+- **The converter's max attributes option.** The converter page
+  offers this edit as a checkbox, off by default: it writes 0x37
+  (55, attribute 11.0) into all 7 attribute bytes of every record
+  that carries a real attribute block. The block sits in the span
+  the transform copies byte for byte at minus 4, so the option
+  sets the bytes on the GameCube records (at +0xBEF) before the
+  transform, which lands them at Xbox +0xBEB. Slot rule: records
+  whose name field starts with the FF FF FF FF unused marker, and
+  records whose attribute block is all zero, are left untouched.
+  The edit flows through the normal framing, so the CRC16 and the
+  signature are recomputed over the edited data exactly as for a
+  plain conversion. With the option off, the output is byte for
+  byte the plain conversion; the test harness proves both halves
+  of that statement.
 - **Proven editable: profile name.** Xbox record 0 +0, up to 12
   bytes before the constant dword. A rename must also update
   SaveMeta.xbx and the folder id, which derive from the name.

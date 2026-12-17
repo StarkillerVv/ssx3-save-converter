@@ -34,6 +34,11 @@
     background: #1f6feb; color: #fff; cursor: pointer;
   }
   button:disabled { background: #30363d; color: #8b98a5; cursor: default; }
+  .opt {
+    display: block; margin: 0 0 1rem; color: #c9d1d9; cursor: pointer;
+  }
+  .opt input { margin-right: 0.5rem; }
+  .opt .hint { display: block; margin-left: 1.65rem; color: #8b98a5; font-size: 0.9rem; }
   #status { margin-top: 1rem; white-space: pre-wrap; font-size: 0.95rem; }
   #status .err { color: #ff7b72; }
   #status .ok { color: #3fb950; }
@@ -57,6 +62,11 @@
     <strong>Drop a .gci file here</strong><br>or click to pick one
     <input type="file" id="file" accept=".gci" hidden>
   </div>
+  <label class="opt">
+    <input type="checkbox" id="maxattr">
+    Max rider attributes (all riders, 11.0)
+    <span class="hint">Optional. Sets every rider's 7 attributes to the maximum the game allows (11.0 each) in the converted save. Unused slots are left alone. Leave it off for a straight conversion.</span>
+  </label>
   <button id="convert" disabled>Convert and download the Xbox save (.zip)</button>
   <div id="status" aria-live="polite"></div>
 
@@ -75,6 +85,7 @@
   <h2>How it works</h2>
   <p>A GameCube save stores ten fixed size rider records (3,976 bytes each). The Xbox version stores the same records at the same size, but laid out differently: the GameCube record's leading dword is gone, everything else sits 4 bytes earlier, 16 bit numbers are little-endian instead of big-endian, one table region stores its bytes bit reversed, and each record carries a constant dword (01 00 00 00 at offset 12) that the GameCube records do not have. All of that was measured against saves written by SSX3NX itself, not guessed.</p>
   <p>This page extracts the ten records from the .gci file, rebuilds them in the Xbox layout, frames them with the trailer, CRC and signature the game itself writes (the signature construction is proven against the port's own saves), and packages the result as an Xbox <code>UDATA</code> save folder (with generated meta files and placeholder icon files) inside a zip. The full format notes, including the per region verdicts and what is still inference, are in <a href="https://github.com/StarkillerVv/ssx3-save-converter/blob/main/FORMAT.md">FORMAT.md</a> in the <a href="https://github.com/StarkillerVv/ssx3-save-converter">source repo</a>.</p>
+  <p>The optional max attributes checkbox uses one of the few save edits that is fully mapped: each rider record carries 7 attribute bytes (one per attribute, stored as the attribute value times 5, so the 11.0 maximum is 55 in each byte). With the option on, those bytes are set to the maximum in every record that carries a real attribute block, before the same framing and signing as a plain conversion. It is off by default, and with it off the output is byte for byte the plain conversion.</p>
 
   <h2>Known unknowns</h2>
   <ul>
@@ -95,6 +106,7 @@
   var drop = document.getElementById('drop');
   var fileInput = document.getElementById('file');
   var button = document.getElementById('convert');
+  var maxAttr = document.getElementById('maxattr');
   var status = document.getElementById('status');
   var currentBytes = null;
   var currentInfo = null;
@@ -158,8 +170,9 @@
   });
 
   button.addEventListener('click', function () {
-    if (!currentBytes || !currentInfo) return;
-    var zip = SSX3Converter.makeZip(currentInfo.files);
+    if (!currentBytes) return;
+    var info = SSX3Converter.buildXboxSave(currentBytes, { maxAttributes: maxAttr.checked });
+    var zip = SSX3Converter.makeZip(info.files);
     var blob = new Blob([zip], { type: 'application/zip' });
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
@@ -169,7 +182,11 @@
     a.click();
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
-    setStatus(describe(currentInfo) + '\n<span class="ok">Downloaded ssx3-xbox-save.zip.</span> Unzip it and copy the UDATA folder into your port or recomp save location. Keep your backup until the save has loaded in the game.');
+    var note = '';
+    if (info.attributesMaxed > 0) {
+      note = '\n<span class="note">Rider attributes maxed in ' + info.attributesMaxed + ' of 10 records (unused slots left alone).</span>';
+    }
+    setStatus(describe(info) + '\n<span class="ok">Downloaded ssx3-xbox-save.zip.</span> Unzip it and copy the UDATA folder into your port or recomp save location. Keep your backup until the save has loaded in the game.' + note);
   });
 })();
 </script>

@@ -300,5 +300,77 @@ const saveImg = byName[saveDir + 'SaveImage.xbx'].data;
 check('TitleImage.xbx is a 10240 byte XPR0 placeholder', titleImg.length === 10240 && asciiAt(titleImg, 0, 4) === 'XPR0');
 check('SaveImage.xbx is a 4096 byte XPR0 placeholder', saveImg.length === 4096 && asciiAt(saveImg, 0, 4) === 'XPR0');
 
+/*
+ * The max rider attributes option. Off must be the plain conversion;
+ * on may differ only in the 7 attribute bytes of treated records
+ * (plus the CRC dword and signature, which reseal the edit). The
+ * slot rule mirrors converter.js: a record is treated when it
+ * carries a real attribute block, meaning its name field does not
+ * start with the FF FF FF FF unused marker and its attribute block
+ * is not all zero.
+ */
+const plainAgain = C.buildXboxSave(gci, { maxAttributes: false });
+const plainData2 = plainAgain.files.find(f => f.path === saveDir + 'Data.ssx').data;
+check('option off: output is byte-identical to the plain conversion',
+  plainData2.length === data.length && plainData2.every((b, i) => b === data[i]));
+
+const maxed = C.buildXboxSave(gci, { maxAttributes: true });
+const maxData = maxed.files.find(f => f.path === saveDir + 'Data.ssx').data;
+check('max attributes: folder id and save name are unchanged',
+  maxed.saveId === result.saveId && maxed.saveName === result.saveName);
+check('max attributes: Data.ssx size is unchanged', maxData.length === data.length);
+
+function recordTreated(r) {
+  const s = r * RECORD_SIZE;
+  if (parsed.records[s + 4] === 0xFF && parsed.records[s + 5] === 0xFF &&
+      parsed.records[s + 6] === 0xFF && parsed.records[s + 7] === 0xFF) return false;
+  for (let i = 0; i < 7; i++) if (parsed.records[s + ATTRIBUTE_OFFSET + i] !== 0) return true;
+  return false;
+}
+let treatedCount = 0, treatedOk = 0, skippedOk = 0;
+for (let r = 0; r < RECORD_COUNT; r++) {
+  const o = r * RECORD_SIZE + ATTRIBUTE_OFFSET - 4; // Xbox attribute offset
+  if (recordTreated(r)) {
+    treatedCount++;
+    let all = true;
+    for (let i = 0; i < 7; i++) if (maxData[o + i] !== 0x37) all = false;
+    if (all) treatedOk++;
+  } else {
+    let same = true;
+    for (let i = 0; i < 7; i++) if (maxData[o + i] !== data[o + i]) same = false;
+    if (same) skippedOk++;
+  }
+}
+check('max attributes: every treated record shows 0x37 x7 at Xbox +0xBEB',
+  treatedCount > 0 && treatedOk === treatedCount, treatedOk + '/' + treatedCount + ' treated');
+check('max attributes: skipped records keep their original attribute bytes',
+  skippedOk === RECORD_COUNT - treatedCount, skippedOk + '/' + (RECORD_COUNT - treatedCount) + ' skipped');
+check('max attributes: reported treated count matches the slot rule',
+  maxed.attributesMaxed === treatedCount, maxed.attributesMaxed + ' reported, ' + treatedCount + ' expected');
+
+let strayDiffs = 0;
+for (let i = 0; i < RECORD_SIZE * RECORD_COUNT; i++) {
+  if (maxData[i] === data[i]) continue;
+  const r = Math.floor(i / RECORD_SIZE);
+  const within = i - r * RECORD_SIZE;
+  const inBlock = within >= ATTRIBUTE_OFFSET - 4 && within < ATTRIBUTE_OFFSET - 4 + 7;
+  if (!inBlock || !recordTreated(r)) strayDiffs++;
+}
+check('max attributes: no payload byte outside the treated attribute blocks differs',
+  strayDiffs === 0, strayDiffs + ' stray differing bytes');
+check('max attributes: trailer byte 39772 is still 0x04', maxData[39772] === 0x04);
+check('max attributes: CRC16 residue over the maxed data is zero',
+  C.crc16SaveData(maxData, 39777) === 0);
+check('max attributes: signature verifies on the maxed output',
+  hex(maxData.subarray(39777)) === hex(C.hmacSha1(new Uint8Array(16), maxData.subarray(0, 39777))));
+
+let otherFilesSame = true;
+for (const f of maxed.files) {
+  if (f.path === saveDir + 'Data.ssx') continue;
+  const off = result.files.find(g => g.path === f.path);
+  if (!off || off.data.length !== f.data.length || !off.data.every((b, i) => b === f.data[i])) otherFilesSame = false;
+}
+check('max attributes: every other file in the save is unchanged', otherFilesSame);
+
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
