@@ -4,10 +4,13 @@
  * Works in the browser (window.SSX3Converter) and in Node (module.exports)
  * so the exact same code that runs on the page is what the test harness runs.
  *
- * EXPERIMENTAL. The transform below is a structure-guided heuristic built
- * from two sample saves (one GameCube, one Xbox). It has NOT been verified
- * against a save actually produced by the Xbox game. See FORMAT.md for what
- * is proven, what is inferred, and what is unknown.
+ * EXPERIMENTAL. The framing (folder id, meta files, sizes, trailer,
+ * CRC16, HMAC-SHA1 signature) and most of the record transform are
+ * verified against saves written by SSX3NX itself, supplied by a field
+ * tester on 2026-12-17. A few record regions still rest on inference
+ * because the only port written sample is a fresh profile; see
+ * FORMAT.md for the per region verdicts. The conversion has not yet
+ * been load tested on hardware.
  *
  * No em dashes in this file by project rule; plain hyphens only.
  */
@@ -42,7 +45,13 @@
   // Field offsets inside one rider record (GameCube layout).
   var NAME_OFFSET = 4;    // 16 byte ASCII field, zero padded
   var NAME_LENGTH = 16;
-  var MONEY_OFFSET = 0xBEF; // money stored as an ASCII digit string
+  // The 7 byte rider attribute block (one byte per attribute, stored as
+  // attribute x 5, so 0x37 = 55 = attribute 11.0, the maximum). An early
+  // reading of the samples mistook a maxed block ("7777777") for an
+  // ASCII money string; it is not text, and the Datel "max money" save
+  // is a maxed attribute save. See FORMAT.md.
+  var ATTRIBUTE_OFFSET = 0xBEF;
+  var MONEY_OFFSET = ATTRIBUTE_OFFSET; // legacy name, kept for callers
 
   // Xbox title id for SSX 3 (from the sample's UDATA folder name).
   var TITLE_ID = '4541003c';
@@ -95,15 +104,20 @@
    * ------------------------------------------------------------------ */
 
   // Check that the record array starting at file offset `off` looks like
-  // SSX 3 rider records: every record should carry an ASCII digit string
-  // (the money) at +MONEY_OFFSET. Returns how many records pass.
+  // SSX 3 rider records: every record carries the 7 byte attribute block
+  // at +ATTRIBUTE_OFFSET, whose bytes are either all the same value (a
+  // rider with equal attributes, 0x05 x7 at the 1.0 default, 0x37 x7
+  // maxed) or all ASCII digits (the coincidence that 0x37 is "7").
+  // Returns how many records pass.
   function anchorScore(bytes, off) {
     var ok = 0;
     for (var r = 0; r < RECORD_COUNT; r++) {
-      var m = off + r * RECORD_SIZE + MONEY_OFFSET;
-      if (m + 1 >= bytes.length) break;
-      // At least the first two money bytes should be ASCII digits.
-      if (isDigit(bytes[m]) && isDigit(bytes[m + 1])) ok++;
+      var m = off + r * RECORD_SIZE + ATTRIBUTE_OFFSET;
+      if (m + 7 > bytes.length) break;
+      var allSame = true, allDigits = true;
+      for (var i = 1; i < 7; i++) if (bytes[m + i] !== bytes[m]) allSame = false;
+      for (var j = 0; j < 7; j++) if (!isDigit(bytes[m + j])) allDigits = false;
+      if (allSame || allDigits) ok++;
     }
     return ok;
   }
@@ -168,90 +182,130 @@
   }
 
   /* ------------------------------------------------------------------ *
-   * The endianness transform                                            *
+   * The record transform                                                *
    * ------------------------------------------------------------------ *
-   * One GameCube rider record mixes several kinds of fields:
-   *   - big-endian 32 bit values (e.g. record word 0: 00 00 F8 5A)
-   *   - big-endian 16 bit pairs (fields stored as XX XX 00 00)
-   *   - single bytes followed by zero padding (e.g. 64 00 00 00 = 100,
-   *     which already reads correctly as a little-endian dword)
-   *   - ASCII strings (profile name, the money digit string)
-   *   - packed bitfields whose internal layout cannot be proven from
-   *     the available samples
+   * Measured against a save written by SSX3NX itself (a fresh profile,
+   * supplied 2026-12-17) and the tester's GameCube save of the same
+   * profile, the Xbox record is the GameCube record shifted 4 bytes
+   * earlier, with a region specific byte treatment. The GameCube
+   * record's leading dword (record +0..+4) has no Xbox counterpart and
+   * is dropped; everything else sits at GameCube offset minus 4. The
+   * regions, in GameCube offsets:
    *
-   * transformRecord() protects the byte ranges that hold text:
-   *   - the fixed 16 byte profile name field at +4,
-   *   - the money digit string at +0xBEF,
-   *   - any other run of >= 4 printable characters that starts right
-   *     after a zero byte (a plausible C string; this start condition
-   *     keeps a stray printable byte at the end of a binary word, like
-   *     the 0x5A in the record's first dword, from being mistaken for
-   *     the start of the name string that follows it).
-   * It then walks the record in aligned 4 byte words and classifies
-   * each word that does not touch protected text:
-   *   1. A word that touches a detected ASCII string is copied as is.
-   *   2. 00 00 00 00 and FF FF FF FF are the same in both byte orders.
-   *   3. 00 00 xx xx is a big-endian value: reverse all 4 bytes.
-   *   4. xx 00 00 00 is a byte field plus padding: copy as is (it reads
-   *      as the same value little-endian).
-   *   5. xx xx 00 00 is treated as two big-endian 16 bit values: swap
-   *      the bytes inside each half.
-   *   6. Anything else is treated as one big-endian 32 bit word (a
-   *      packed bitfield or float bits): reverse all 4 bytes.
-   * Rules 5 and 6 are heuristics. They are the most plausible reading of
-   * the sample data, not proven facts. See FORMAT.md.
+   *   +4..+16     profile name, first 12 bytes, copied. (The Xbox name
+   *               field is +0..+12; see the constant dword below. A
+   *               GameCube name longer than 12 characters loses its
+   *               last bytes; no sample has one.)
+   *   +12 (Xbox)  constant dword 01 00 00 00, present in all 10 records
+   *               the game wrote, with no GameCube source bytes. It is
+   *               inserted. What it means (version, type, used flag)
+   *               is not known; its value and position are proven.
+   *   +20..+296   copied. OPEN: the port sample is all zero here, so no
+   *               byte treatment can be confirmed or refuted. The
+   *               region holds 23 entries of 12 bytes (a byte field, a
+   *               packed dword, a small big-endian dword); copy keeps
+   *               the byte fields in place. Deciding evidence: a port
+   *               written save from a progressed profile.
+   *   +296..+640  per byte bit reversal. PROVEN: 86 dwords of the form
+   *               (value byte, 0, 0, 0) whose value bytes map by bit
+   *               reversal (0x48 to 0x12, 0xC0 to 0x03), pattern
+   *               positions identical in all 10 record pairs.
+   *   +640..+2768 bytes swapped inside each 16 bit pair. PROVEN:
+   *               big-endian 16 bit values become little-endian;
+   *               byte match 0.965 to 1.000 against the port records
+   *               across three sub ranges with independent anchors.
+   *   +2768..+3020 bytes swapped inside each 16 bit pair. OPEN: the
+   *               port sample carries only an FF marker grid here,
+   *               which is swap invariant; swap16 is the record's
+   *               dominant value treatment and is applied for
+   *               consistency. Deciding evidence as above.
+   *   +3020..+3062 copied. PROVEN by the near default record pair:
+   *               35 bytes byte identical at minus 4, where swap16
+   *               scores 0.400 on the same bytes. This span includes
+   *               the 7 byte attribute block at +3055 (Xbox +3051).
+   *   +3062..+3122 ten entries of 6 bytes: the first 2 bytes (a tag)
+   *               copied, the last 4 bytes (two big-endian 16 bit
+   *               values) swapped pairwise. PROVEN token by token
+   *               against the port records; a blanket swap16 of the
+   *               region mismatches exactly the tag bytes.
+   *   +3122..+3976 bytes swapped inside each 16 bit pair. The first
+   *               part (+3122..+3575) is zero on both platforms
+   *               (identity under any treatment). The tail beyond
+   *               +3575 carries per rider data on GameCube (career
+   *               counters, the money candidates at +0xE24 and +0xE3C)
+   *               and is all zero in the fresh port sample, so its
+   *               treatment is OPEN: swap16 is applied for consistency
+   *               with the record's proven value regions. Dropping the
+   *               data outright would guarantee losing it if the Xbox
+   *               format stores it there; a progressed port written
+   *               save settles both the placement and the treatment.
+   *
+   * The last 4 bytes of the Xbox record (+3972..+3976) have no
+   * GameCube source (the GameCube record's bytes end at Xbox +3972)
+   * and are zero, matching both samples.
+   *
+   * An unused GameCube slot marks its name field with FF FF FF FF;
+   * the game written Xbox records carry zeros in the name field of
+   * unused slots instead, so that marker is translated to zeros.
    */
+
+  var BIT_REVERSE = (function () {
+    var table = new Uint8Array(256);
+    for (var i = 0; i < 256; i++) {
+      var v = i, r = 0;
+      for (var b = 0; b < 8; b++) { r = (r << 1) | (v & 1); v >>= 1; }
+      table[i] = r;
+    }
+    return table;
+  })();
+
+  function swap16Range(rec, out, start, end) {
+    for (var i = start; i + 1 < end; i += 2) {
+      out[i - 4] = rec[i + 1];
+      out[i - 3] = rec[i];
+    }
+  }
+
   function transformRecord(rec) {
-    var out = new Uint8Array(rec.length);
+    var out = new Uint8Array(RECORD_SIZE);
+    var i;
 
-    // Mark the byte ranges that hold text; text must survive byte for
-    // byte. See the comment block above for the three rules.
-    var inString = new Uint8Array(rec.length);
-    var p;
-    // Rule 1: the profile name field.
-    for (p = NAME_OFFSET; p < NAME_OFFSET + NAME_LENGTH && p < rec.length; p++) inString[p] = 1;
-    // Rule 2: the money digit string.
-    for (p = MONEY_OFFSET; p < rec.length && isDigit(rec[p]); p++) inString[p] = 1;
-    // Rule 3: other plausible C strings.
-    var i = 0;
-    while (i < rec.length) {
-      if (isPrintable(rec[i])) {
-        var j = i;
-        while (j < rec.length && isPrintable(rec[j])) j++;
-        var startsClean = (i === 0) || rec[i - 1] === 0;
-        if (j - i >= 4 && startsClean) {
-          for (var k = i; k < j; k++) inString[k] = 1;
-        }
-        i = j;
-      } else {
-        i++;
-      }
+    // Head: name, GameCube +4..+16 to Xbox +0..+12, copied.
+    var unusedMarker = rec[4] === 0xFF && rec[5] === 0xFF && rec[6] === 0xFF && rec[7] === 0xFF;
+    if (!unusedMarker) {
+      for (i = 0; i < 12; i++) out[i] = rec[4 + i];
+    }
+    // Xbox +12..+16: the inserted constant dword 01 00 00 00.
+    out[12] = 0x01;
+
+    // +20..+296 copied (open region, see the block comment).
+    out.set(rec.subarray(20, 296), 16);
+
+    // +296..+640: per byte bit reversal (proven).
+    for (i = 296; i < 640; i++) out[i - 4] = BIT_REVERSE[rec[i]];
+
+    // +640..+2768: swap16 (proven).
+    swap16Range(rec, out, 640, 2768);
+
+    // +2768..+3020: swap16 (open region, see the block comment).
+    swap16Range(rec, out, 2768, 3020);
+
+    // +3020..+3062 copied (proven; includes the attribute block).
+    out.set(rec.subarray(3020, 3062), 3016);
+
+    // +3062..+3122: ten 6 byte entries, tag copied, values swap16.
+    for (var e = 3062; e < 3122; e += 6) {
+      out[e - 4] = rec[e];
+      out[e - 3] = rec[e + 1];
+      out[e - 2] = rec[e + 3];
+      out[e - 1] = rec[e + 2];
+      out[e] = rec[e + 5];
+      out[e + 1] = rec[e + 4];
     }
 
+    // +3122..+3976: swap16 (zero region, then the open tail).
+    swap16Range(rec, out, 3122, 3976);
 
-    for (var w = 0; w + 4 <= rec.length; w += 4) {
-      var a = rec[w], b = rec[w + 1], c = rec[w + 2], d = rec[w + 3];
-      var touchesString = inString[w] || inString[w + 1] || inString[w + 2] || inString[w + 3];
-      if (touchesString) {
-        out[w] = a; out[w + 1] = b; out[w + 2] = c; out[w + 3] = d;
-      } else if ((a === 0 && b === 0 && c === 0 && d === 0) ||
-                 (a === 0xFF && b === 0xFF && c === 0xFF && d === 0xFF)) {
-        out[w] = a; out[w + 1] = b; out[w + 2] = c; out[w + 3] = d;
-      } else if (a === 0 && b === 0) {
-        // Big-endian 32 bit (or a big-endian 16 bit in the low half).
-        out[w] = d; out[w + 1] = c; out[w + 2] = b; out[w + 3] = a;
-      } else if (b === 0 && c === 0 && d === 0) {
-        // Byte field plus zero padding: identical in little-endian.
-        out[w] = a; out[w + 1] = b; out[w + 2] = c; out[w + 3] = d;
-      } else if (c === 0 && d === 0) {
-        // Two big-endian 16 bit values.
-        out[w] = b; out[w + 1] = a; out[w + 2] = d; out[w + 3] = c;
-      } else {
-        // Packed 32 bit word: reverse.
-        out[w] = d; out[w + 1] = c; out[w + 2] = b; out[w + 3] = a;
-      }
-    }
-    // RECORD_SIZE is divisible by 4 (3976 = 4 * 994), so there is no tail.
     return out;
   }
 
@@ -275,21 +329,23 @@
    * gives the game data size as 0x9B61 = 39,777 with a 20 byte
    * signature after the data); see FORMAT.md.
    *
-   * The trailer in the only Xbox sample is twelve 0x00 bytes then one
-   * 0x04 byte. Whether those bytes vary with the profile is unknown;
-   * the sample's values are emitted provisionally.
+   * The trailer is twelve 0x00 bytes then one 0x04 byte, confirmed in
+   * a save written by SSX3NX itself (and in the Datel sample before
+   * it). Whether the 0x04 varies with the profile is still unknown;
+   * two game written samples now agree on the framing.
    *
    * The CRC16 (reflected polynomial 0xA001, initial value 0xFBEA, no
    * final xor) covers data bytes 0 to 39,772 and is verified against
-   * the sample: it reproduces the sample's stored value 0xB7DA.
+   * both game written samples (game save stored 0xF6D2, Options save
+   * stored 0xBDCA, each reproduced exactly).
    *
-   * The signature is an HMAC-SHA1 over the 39,777 data bytes. Which
-   * key and construction SSX3NX accepts is NOT proven: the recomp
-   * toolkit zeroes the kernel signature keys and other xboxrecomp
-   * ports accept zero key HMAC signatures, so this emits the single
-   * pass HMAC-SHA1 under a 16 byte all zero key as the provisional
-   * candidate. The double HMAC zero key form is the next candidate if
-   * hardware rejects this one. See FORMAT.md.
+   * The signature is a single pass HMAC-SHA1 under an all zero key
+   * over the 39,777 data bytes. PROVEN: it reproduces the trailing
+   * 20 bytes of both saves SSX3NX itself wrote (the game save and
+   * the Options save), byte for byte. The double HMAC form was
+   * tested against both and does not match. Any all zero key up to
+   * 64 bytes is the same HMAC key after block padding; this code
+   * uses 16 zero bytes.
    */
 
   var DATA_SS_SIZE = 39777; // 0x9B61 bytes of data
@@ -362,7 +418,7 @@
     var out = new Uint8Array(DATA_SS_SIZE + SIGNATURE_SIZE);
     out.set(recordsData, 0);
     // Trailer: twelve zero bytes (already zero) and one 0x04 byte at
-    // data offset 39,772, matching the only Xbox sample, provisional.
+    // data offset 39,772, as written by SSX3NX itself.
     out[39772] = 0x04;
     var crc = crc16SaveData(out, 39773);
     out[39773] = crc & 0xFF;
@@ -565,6 +621,7 @@
       RECORD_COUNT: RECORD_COUNT,
       NAME_OFFSET: NAME_OFFSET,
       NAME_LENGTH: NAME_LENGTH,
+      ATTRIBUTE_OFFSET: ATTRIBUTE_OFFSET,
       MONEY_OFFSET: MONEY_OFFSET,
       TITLE_ID: TITLE_ID
     }

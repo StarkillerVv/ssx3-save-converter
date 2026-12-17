@@ -6,8 +6,9 @@
  *
  * It runs the exact converter code the web page uses (../converter.js),
  * builds the zip, then re-opens the zip and checks the output structure:
- * entry list, Data.ssx size, profile name, money strings, byte-swap spot
- * checks, and the generated meta / image files.
+ * entry list, Data.ssx size, profile name position, the inserted
+ * constant dword, the attribute block, the bit reversal and byte swap
+ * anchors, and the generated meta / image files.
  *
  * No sample save files are stored in this repo; pass your own .gci path.
  * Exits non-zero if any check fails.
@@ -72,7 +73,7 @@ if (!gciPath) {
 const gci = new Uint8Array(readFileSync(gciPath));
 console.log('Input:', gciPath, gci.length, 'bytes');
 
-const { RECORD_SIZE, RECORD_COUNT, MONEY_OFFSET, NAME_OFFSET, NAME_LENGTH } = C.constants;
+const { RECORD_SIZE, RECORD_COUNT, ATTRIBUTE_OFFSET } = C.constants;
 
 const parsed = C.parseGci(gci);
 console.log('Profile name:', JSON.stringify(parsed.profileName));
@@ -116,10 +117,10 @@ check('Data.ssx size is the game size: 39777 data bytes plus a 20 byte signature
 check('the first 39760 bytes are the 10 record payload',
   data.length >= RECORD_SIZE * RECORD_COUNT);
 
-// Trailer and CRC16, per the structure measured from the Xbox sample
-// and documented in FORMAT.md: 13 trailer bytes at 39760 to 39772
-// (twelve zeros, one 0x04, provisional), then the CRC16 over bytes 0
-// to 39772 stored as a little-endian dword at 39773.
+// Trailer and CRC16, per the structure measured from saves written
+// by SSX3NX itself and documented in FORMAT.md: 13 trailer bytes at
+// 39760 to 39772 (twelve zeros, one 0x04), then the CRC16 over bytes
+// 0 to 39772 stored as a little-endian dword at 39773.
 let trailerZeros = true;
 for (let i = 39760; i < 39772; i++) if (data[i] !== 0) trailerZeros = false;
 check('trailer bytes 39760 to 39771 are zero and 39772 is 0x04', trailerZeros && data[39772] === 0x04);
@@ -139,64 +140,110 @@ check('HMAC-SHA1 matches RFC 2202 test case 1',
   hex(C.hmacSha1(new Uint8Array(20).fill(0x0b), new TextEncoder().encode('Hi There'))) ===
   'b617318655057264e28bc0b6fb378c8ef146be00');
 const sig = C.hmacSha1(new Uint8Array(16), data.subarray(0, 39777));
-check('the last 20 bytes are the provisional zero key HMAC-SHA1 of the data',
+check('the last 20 bytes are the zero key HMAC-SHA1 of the data (the construction SSX3NX itself uses, proven on its own saves)',
   hex(data.subarray(39777)) === hex(sig));
 
-check('profile name survives as ASCII at record 0 +4',
-  asciiAt(data, NAME_OFFSET, NAME_LENGTH) === parsed.profileName,
-  JSON.stringify(asciiAt(data, NAME_OFFSET, NAME_LENGTH)));
+// The Xbox record is the GameCube record shifted 4 bytes earlier:
+// the profile name sits at Xbox +0 (12 usable bytes before the
+// constant dword at +12), not at the GameCube offset +4.
+check('profile name survives as ASCII at Xbox record 0 +0',
+  asciiAt(data, 0, 12) === parsed.profileName.slice(0, 12),
+  JSON.stringify(asciiAt(data, 0, 12)));
 
-let moneyOk = 0;
+// Every record the game wrote carries the constant dword 01 00 00 00
+// at +12. It has no GameCube source bytes; the transform inserts it.
+let constOk = 0;
 for (let r = 0; r < RECORD_COUNT; r++) {
-  const m = r * RECORD_SIZE + MONEY_OFFSET;
-  let digits = '';
-  while (m + digits.length < data.length && data[m + digits.length] >= 0x30 && data[m + digits.length] <= 0x39) digits += String.fromCharCode(data[m + digits.length]);
-  const src = parsed.records;
-  let srcDigits = '';
-  while (src[m + srcDigits.length] >= 0x30 && src[m + srcDigits.length] <= 0x39) srcDigits += String.fromCharCode(src[m + srcDigits.length]);
-  if (digits === srcDigits && digits.length > 0) moneyOk++;
+  const o = r * RECORD_SIZE + 12;
+  if (data[o] === 0x01 && data[o + 1] === 0 && data[o + 2] === 0 && data[o + 3] === 0) constOk++;
 }
-check('money ASCII string intact in all 10 records', moneyOk === RECORD_COUNT, moneyOk + '/10');
+check('constant dword 01 00 00 00 present at +12 in all 10 records', constOk === RECORD_COUNT, constOk + '/10');
 
-// Spot check 1: record 0 word 0 is big-endian 00 00 F8 5A in the sample
-// family; after the transform it must read as little-endian 5A F8 00 00.
-const srcWord = Array.from(parsed.records.subarray(0, 4));
-const outWord = Array.from(data.subarray(0, 4));
-console.log('Record 0 word 0: source', srcWord.map(b => b.toString(16).padStart(2, '0')).join(' '),
-  '-> output', outWord.map(b => b.toString(16).padStart(2, '0')).join(' '));
-if (srcWord[0] === 0 && srcWord[1] === 0) {
-  check('big-endian word 0 was byte swapped',
-    outWord[0] === srcWord[3] && outWord[1] === srcWord[2] && outWord[2] === srcWord[1] && outWord[3] === srcWord[0]);
+// The 7 byte attribute block (GameCube +0xBEF) is copied byte for
+// byte to Xbox +0xBEB. It is not text: 0x37 bytes are maxed
+// attributes, not the digit "7".
+let attrOk = 0;
+for (let r = 0; r < RECORD_COUNT; r++) {
+  const s = r * RECORD_SIZE + ATTRIBUTE_OFFSET;
+  const o = r * RECORD_SIZE + ATTRIBUTE_OFFSET - 4;
+  let same = true;
+  for (let i = 0; i < 7; i++) if (data[o + i] !== parsed.records[s + i]) same = false;
+  if (same) attrOk++;
 }
+check('attribute block copied byte for byte to Xbox +0xBEB in all 10 records',
+  attrOk === RECORD_COUNT, attrOk + '/10');
 
-// Spot check 2: a byte-plus-padding field (xx 00 00 00, e.g. the value at
-// record +0x14) must be copied unchanged so it reads the same value.
-const f14src = Array.from(parsed.records.subarray(0x14, 0x18));
-const f14out = Array.from(data.subarray(0x14, 0x18));
-if (f14src[1] === 0 && f14src[2] === 0 && f14src[3] === 0) {
-  check('byte+padding field at +0x14 unchanged', JSON.stringify(f14src) === JSON.stringify(f14out),
-    f14src.join(',') + ' -> ' + f14out.join(','));
+// Spot check 1: the bitfield table region (GameCube +296..+640) maps
+// each byte by bit reversal at minus 4. Anchor: the first table byte
+// of every record, GameCube +0x128 to Xbox +0x124.
+function bitReverse(b) {
+  let r = 0;
+  for (let i = 0; i < 8; i++) { r = (r << 1) | (b & 1); b >>= 1; }
+  return r;
 }
+let bitOk = 0;
+for (let r = 0; r < RECORD_COUNT; r++) {
+  if (data[r * RECORD_SIZE + 0x124] === bitReverse(parsed.records[r * RECORD_SIZE + 0x128])) bitOk++;
+}
+check('bitfield table bytes are bit reversed at minus 4 (anchor +0x128 to +0x124)',
+  bitOk === RECORD_COUNT, bitOk + '/10');
+
+// Spot check 2: the bulk value region swaps bytes inside each 16 bit
+// pair at minus 4. Anchor: the big-endian sequence start at GameCube
+// +672 must appear little-endian at Xbox +668.
+let swapOk = 0;
+for (let r = 0; r < RECORD_COUNT; r++) {
+  const s = r * RECORD_SIZE + 672;
+  const o = r * RECORD_SIZE + 668;
+  if (data[o] === parsed.records[s + 1] && data[o + 1] === parsed.records[s]) swapOk++;
+}
+check('bulk 16 bit values are byte swapped at minus 4 (anchor +672 to +668)',
+  swapOk === RECORD_COUNT, swapOk + '/10');
 
 // Spot check 3: zero regions stay zero (no garbage introduced). Every
-// aligned 4 byte word that is all zero in a source record must still be
-// all zero at the same offset in the output record. This genuinely
-// asserts over the whole payload, and it requires that a meaningful
-// number of zero words were actually found and checked.
+// aligned 4 byte word that is all zero in a source record must still
+// be all zero in the output record at offset minus 4 (the Xbox shift).
+// The word at GameCube +16 is the one exception: it maps onto the
+// inserted constant dword at Xbox +12, which is 01 00 00 00 by design.
+// This genuinely asserts over the whole payload, and it requires that
+// a meaningful number of zero words were actually found and checked.
 let zeroWordsChecked = 0;
 let zeroWordsOk = 0;
 for (let r = 0; r < RECORD_COUNT; r++) {
-  for (let w = 0; w + 4 <= RECORD_SIZE; w += 4) {
+  for (let w = 4; w + 4 <= RECORD_SIZE; w += 4) {
+    if (w === 16) continue;
     const off = r * RECORD_SIZE + w;
     if (parsed.records[off] === 0 && parsed.records[off + 1] === 0 &&
         parsed.records[off + 2] === 0 && parsed.records[off + 3] === 0) {
       zeroWordsChecked++;
-      if (data[off] === 0 && data[off + 1] === 0 && data[off + 2] === 0 && data[off + 3] === 0) zeroWordsOk++;
+      const o = off - 4;
+      if (data[o] === 0 && data[o + 1] === 0 && data[o + 2] === 0 && data[o + 3] === 0) zeroWordsOk++;
     }
   }
 }
-check('zero regions stay zero in the transform', zeroWordsChecked > 1000 && zeroWordsOk === zeroWordsChecked,
+check('zero regions stay zero in the transform (at minus 4)', zeroWordsChecked > 1000 && zeroWordsOk === zeroWordsChecked,
   zeroWordsOk + '/' + zeroWordsChecked + ' all-zero source words still zero in the output');
+
+// The long zero run: GameCube records are zero from +3122 to +3575,
+// and the game written Xbox records are zero from +3118 on. Wherever
+// the source run is zero, the output run at minus 4 must be zero too.
+let runChecked = 0;
+let runOk = 0;
+for (let r = 0; r < RECORD_COUNT; r++) {
+  let srcZero = true;
+  for (let i = 3122; i < 3575; i++) if (parsed.records[r * RECORD_SIZE + i] !== 0) srcZero = false;
+  if (!srcZero) continue;
+  runChecked++;
+  let outZero = true;
+  // The span maps from GameCube +3122..+3574. Byte +3570 is excluded:
+  // the 16 bit pair swap puts GameCube +3575 there, and +3575 is the
+  // first byte of the GameCube tail data, not part of the zero run.
+  for (let i = 3118; i < 3570; i++) if (data[r * RECORD_SIZE + i] !== 0) outZero = false;
+  if (data[r * RECORD_SIZE + 3571] !== 0) outZero = false;
+  if (outZero) runOk++;
+}
+check('the zero run maps to Xbox +3118 in every record whose source run is zero',
+  runChecked > 0 && runOk === runChecked, runOk + '/' + runChecked + ' records');
 
 check('transform is deterministic', JSON.stringify(Array.from(C.buildXboxSave(gci).files[2].data.subarray(0, 64))) ===
   JSON.stringify(Array.from(data.subarray(0, 64))));
