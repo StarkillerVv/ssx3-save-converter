@@ -143,9 +143,12 @@ What can be said:
      name field is +0..+12; a longer GameCube name loses its last
      bytes. An unused slot's FF FF FF FF marker becomes zeros, as
      the game written records carry zeros there.)
-   - Xbox +12..+16: the constant dword 01 00 00 00, inserted. It is
-     present in all 10 records the game wrote and has no GameCube
-     source bytes.
+   - Xbox +12..+16: the dword 01 00 00 00. It is present in all 10
+     records the game wrote. The corresponding GameCube slot (at
+     +16, where the shift places it) holds 00 00 00 00 in all 10
+     records of the sample, so no GameCube byte treatment can
+     produce the game written value; the converter writes the
+     game written constant 1. Its meaning is unknown.
    - +20..+296: copied. Open region (the port sample is all zero
      here); see "Known unknowns".
    - +296..+640: each byte bit reversed. Proven: 86 dwords of the
@@ -284,11 +287,26 @@ the samples (Xbox offsets are GameCube minus 4):
   values may come out wrong. None of the three can break the
   framing checks. Deciding evidence for all three: one game save
   written by SSX3NX from a progressed profile.
-- **The +12 constant dword's meaning.** Its value (01 00 00 00) and
-  position are proven from 10 of 10 game written records. Whether
-  it is a format version, a record type tag or a used flag cannot
-  be decided from save bytes, because it never varies in the only
-  Xbox sample.
+- **The +12 dword's meaning.** Its game written value (01 00 00 00)
+  and position are proven from 10 of 10 game written records; the
+  GameCube sample holds 0 in the corresponding slot. Whether it is
+  a format version, a record type tag or a used flag cannot be
+  decided from save bytes, because it never varies in the only
+  Xbox sample. Independent corroboration that the field is part of
+  the shared layout, not an Xbox invention: the PS2 save is
+  byte-identical to the Xbox save (see below), so a PS2 save
+  carries the same dword at the same offset.
+- **PS2 identity (corroboration, not an unknown).** The
+  AmarilloNL/ssx3-recomp source imports PS2 saves (BASLUS-20772)
+  into the Xbox build by copying the 39,777 data bytes verbatim
+  and appending the same zero key HMAC-SHA1 signature, and its
+  issue tracker confirms a played PS2 career loads with progress
+  intact. So PS2 and Xbox save layouts are byte-identical, the
+  signature construction is confirmed by a second implementation,
+  and the GameCube difference is a single platform's divergence:
+  one head dword, a constant minus 4 shift, and endianness. A
+  played PS2 save would also serve as a progressed sample for the
+  three open regions, since its offsets are Xbox offsets.
 - **Record level validation in the guest code.** The port never
   parses the save payload itself; the recompiled game code does.
   Every acceptance check that exists in the port and kernel source

@@ -196,10 +196,12 @@
    *               field is +0..+12; see the constant dword below. A
    *               GameCube name longer than 12 characters loses its
    *               last bytes; no sample has one.)
-   *   +12 (Xbox)  constant dword 01 00 00 00, present in all 10 records
-   *               the game wrote, with no GameCube source bytes. It is
-   *               inserted. What it means (version, type, used flag)
-   *               is not known; its value and position are proven.
+   *   +12 (Xbox)  the dword 01 00 00 00, present in all 10 records
+   *               the game wrote. The corresponding GameCube slot
+   *               holds 0 in every sampled record, so the game written
+   *               value is written as a constant. What it means
+   *               (version, type, used flag) is not known; its value
+   *               and position are proven.
    *   +20..+296   copied. OPEN: the port sample is all zero here, so no
    *               byte treatment can be confirmed or refuted. The
    *               region holds 23 entries of 12 bytes (a byte field, a
