@@ -70,6 +70,14 @@
   <button id="convert" disabled>Convert and download the Xbox save (.zip)</button>
   <div id="status" aria-live="polite"></div>
 
+  <h2>Ready made example saves</h2>
+  <p>These two zips are ready converted saves for the profile "Steve", built from a real GameCube save with this converter. They are here so the conversion can be load tested without converting anything first.</p>
+  <ul>
+    <li><a href="ssx3-converted-steve-for-ssx3nx.zip">ssx3-converted-steve-for-ssx3nx.zip</a>: the plain conversion, exactly as the converter produces it.</li>
+    <li><a href="ssx3-converted-steve-maxed-for-ssx3nx.zip">ssx3-converted-steve-maxed-for-ssx3nx.zip</a>: the same save with the max rider attributes option applied (every rider at 11.0).</li>
+  </ul>
+  <p>To use one: unzip it and copy the UDATA folder into the game folder on your SD card, so the save ends up at <code>sd:/switch/ssx3nx/game/UDATA/4541003c/</code>. If an older broken conversion is still on the card, delete its folder <code>43E47E605266</code> first, so only the new save is in place for the test.</p>
+
   <h2>What you need</h2>
   <ul>
     <li>An SSX 3 GameCube save in .gci format (for example one exported from a memory card, or a save file for the GameCube version). The internal card file must be <code>game1.ssx</code>.</li>
