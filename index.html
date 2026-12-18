@@ -54,7 +54,7 @@
   <p class="sub">GameCube (.gci) to Xbox / SSX3NX format. Runs entirely in your browser: your save file is never uploaded anywhere.</p>
 
   <div class="warn">
-    <p><strong>Experimental.</strong> The save framing and most of the record layout are now verified against saves written by SSX3NX itself. A converted save has not been load tested in the game yet, and a few record regions still rest on inference, so some values may come out wrong.</p>
+    <p><strong>Experimental.</strong> The save framing is verified against saves written by SSX3NX itself. The first version of this converter was load tested in the game on 2026-12-18 and crashed it at the "checking hard disk" step: 32 bit values had been copied or half swapped instead of fully byte reversed. That fault is corrected in this build, but the corrected conversion has not been confirmed in game yet, and a few record fields still rest on inference, so back up your save first.</p>
     <p><strong>Back up your existing Xbox / SSX3NX save first.</strong> Do not overwrite the only copy of a save you care about.</p>
   </div>
 
@@ -87,7 +87,7 @@
 
   <h2>How to use the result</h2>
   <p>The download is a zip containing a <code>UDATA/4541003c/...</code> folder tree, the same layout a real Xbox SSX 3 save uses.</p>
-  <p>For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/&lt;save id&gt;/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The conversion itself is still untested in game: if the game refuses the save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.</p>
+  <p>For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/&lt;save id&gt;/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The corrected conversion has not been confirmed in game yet: if the game refuses the save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.</p>
   <p>For the PC recompilation build, copy the <code>UDATA</code> folder into wherever that build keeps its saves, next to any existing saves. Keep your backup until you have seen the converted save load in the game.</p>
 
   <h2>How it works</h2>

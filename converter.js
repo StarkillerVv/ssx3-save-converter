@@ -5,12 +5,20 @@
  * so the exact same code that runs on the page is what the test harness runs.
  *
  * EXPERIMENTAL. The framing (folder id, meta files, sizes, trailer,
- * CRC16, HMAC-SHA1 signature) and most of the record transform are
- * verified against saves written by SSX3NX itself, supplied by a field
- * tester on 2026-12-17. A few record regions still rest on inference
- * because the only port written sample is a fresh profile; see
- * FORMAT.md for the per region verdicts. The conversion has not yet
- * been load tested on hardware.
+ * CRC16, HMAC-SHA1 signature) is verified against saves written by
+ * SSX3NX itself, supplied by a field tester on 2026-12-17.
+ *
+ * Transform history: the first version of the record transform was
+ * load tested on hardware on 2026-12-18 and CRASHED the game at the
+ * "checking hard disk" step. The save was found and listed, but the
+ * game died parsing the records: 32 bit fields that the GameCube
+ * stores big-endian and the Xbox stores little-endian had been copied
+ * or swapped only inside each 16 bit half, so the game read values in
+ * the millions where genuine saves carry small numbers. The transform
+ * below is the corrected version (full 32 bit reversal where the
+ * samples prove it; see FORMAT.md for the per region verdicts and the
+ * items still open). It is still experimental until a converted save
+ * is confirmed loading on hardware.
  *
  * No em dashes in this file by project rule; plain hyphens only.
  */
@@ -197,18 +205,25 @@
    *               field is +0..+12; see the constant dword below. A
    *               GameCube name longer than 12 characters loses its
    *               last bytes; no sample has one.)
-   *   +12 (Xbox)  the dword 01 00 00 00, present in all 10 records
-   *               the game wrote. The corresponding GameCube slot
-   *               holds 0 in every sampled record, so the game written
-   *               value is written as a constant. What it means
-   *               (version, type, used flag) is not known; its value
-   *               and position are proven.
-   *   +20..+296   copied. OPEN: the port sample is all zero here, so no
-   *               byte treatment can be confirmed or refuted. The
-   *               region holds 23 entries of 12 bytes (a byte field, a
-   *               packed dword, a small big-endian dword); copy keeps
-   *               the byte fields in place. Deciding evidence: a port
-   *               written save from a progressed profile.
+   *   +12 (Xbox)  the dword 01 00 00 00, present in all 10 records of
+   *               the save SSX3NX itself wrote. A genuine Datel Xbox
+   *               save carries 00 00 00 00 in all 10 records instead,
+   *               so the value is not a universal constant of the
+   *               format; the converter writes the value the target
+   *               port itself writes. What it means (version, type,
+   *               used flag) is not known.
+   *   +20..+296   23 event entries of 12 bytes (three dwords each).
+   *               The first dword of each entry is copied. The third
+   *               dword is a 32 bit value, big-endian on GameCube and
+   *               little-endian on Xbox, so it is fully reversed
+   *               (swap32), proven against the progressed Datel Xbox
+   *               save. The second dword is swap32 for the entries
+   *               listed in EVENT_SWAP32_DWORD2 below (proven for most,
+   *               family evidence for entries 1, 3 and 6) and copied
+   *               for the remaining entries, whose packed layout no
+   *               transform settles yet; those stay OPEN. The first
+   *               version of this converter copied all three dwords,
+   *               which is part of what crashed the game on load.
    *   +296..+640  per byte bit reversal. PROVEN: 86 dwords of the form
    *               (value byte, 0, 0, 0) whose value bytes map by bit
    *               reversal (0x48 to 0x12, 0xC0 to 0x03), pattern
@@ -217,31 +232,52 @@
    *               big-endian 16 bit values become little-endian;
    *               byte match 0.965 to 1.000 against the port records
    *               across three sub ranges with independent anchors.
-   *   +2768..+3020 bytes swapped inside each 16 bit pair. OPEN: the
-   *               port sample carries only an FF marker grid here,
-   *               which is swap invariant; swap16 is the record's
-   *               dominant value treatment and is applied for
-   *               consistency. Deciding evidence as above.
-   *   +3020..+3062 copied. PROVEN by the near default record pair:
-   *               35 bytes byte identical at minus 4, where swap16
-   *               scores 0.400 on the same bytes. This span includes
-   *               the 7 byte attribute block at +3055 (Xbox +3051).
+   *               One exception: the field at +668..+672 is a 32 bit
+   *               value (about 500 in every sample, on both platforms)
+   *               and is swap32. The first version applied swap16 to
+   *               it, and the game read about 33 million instead;
+   *               that field alone, wrong in all 10 records, is a
+   *               prime suspect for the 2026-12-18 load crash.
+   *   +2768..+2772 copied, +2772..+2784 swap32. This hybrid scored
+   *               best against the pooled default records of the
+   *               Datel, port and PS2 samples; support is moderate,
+   *               not definitive.
+   *   +2784..+2992 a grid of 26 entries of 8 bytes (an earlier reading
+   *               mistook part of it for 12 byte inventory slots). Per
+   *               entry: the first 2 bytes are copied, the next 2 are
+   *               swapped inside the pair, the last 4 are a 32 bit
+   *               value and are swap32. An empty entry is the marker
+   *               00 FF followed by six zero bytes on both platforms;
+   *               swap16, which the first version applied to the whole
+   *               span, flips that marker to FF 00.
+   *   +2992..+3016 six counter dwords, swap32.
+   *   +3016..+3062 copied. PROVEN by the near default record pair:
+   *               byte identical at minus 4, where swap16 scores 0.400
+   *               on the same bytes. This span includes the 7 byte
+   *               attribute block at +3055 (Xbox +3051). (The copy
+   *               span starts at +3016, not +3020 as the first
+   *               version had it; +3016..+3020 belongs to the copy,
+   *               not to the counters.)
    *   +3062..+3122 ten entries of 6 bytes: the first 2 bytes (a tag)
    *               copied, the last 4 bytes (two big-endian 16 bit
    *               values) swapped pairwise. PROVEN token by token
    *               against the port records; a blanket swap16 of the
    *               region mismatches exactly the tag bytes.
-   *   +3122..+3976 bytes swapped inside each 16 bit pair. The first
-   *               part (+3122..+3575) is zero on both platforms
-   *               (identity under any treatment). The tail beyond
-   *               +3575 carries per rider data on GameCube (career
-   *               counters, the money candidates at +0xE24 and +0xE3C)
-   *               and is all zero in the fresh port sample, so its
-   *               treatment is OPEN: swap16 is applied for consistency
-   *               with the record's proven value regions. Dropping the
-   *               data outright would guarantee losing it if the Xbox
-   *               format stores it there; a progressed port written
-   *               save settles both the placement and the treatment.
+   *   +3122..+3572 bytes swapped inside each 16 bit pair. This span
+   *               is zero on both platforms in every sample (identity
+   *               under any treatment).
+   *   +3572..+3660 the tail counter block: 22 dwords, swap32. It
+   *               carries the money pair (GameCube +3620 and +3644,
+   *               Xbox +3616 and +3640). The Datel Xbox save confirms
+   *               20 of the 22 dwords in family. The first version
+   *               applied swap16 here, so money read in the billions.
+   *   +3660..+3788 16 pairs of 8 bytes: the first dword of each pair
+   *               is copied, the second is swap32 (proven for 14 of
+   *               the 16; the pairs at +3776 and +3784 are candidate
+   *               level).
+   *   +3788..+3976 bytes swapped inside each 16 bit pair. OPEN: dense
+   *               packed data with no proven scalar fields in any
+   *               sample; swap16 is kept as a flagged placeholder.
    *
    * The last 4 bytes of the Xbox record (+3972..+3976) have no
    * GameCube source (the GameCube record's bytes end at Xbox +3972)
@@ -269,9 +305,30 @@
     }
   }
 
+  // Full 32 bit reversal: a big-endian dword becomes little-endian.
+  // Ranges are GameCube offsets; output lands at offset minus 4.
+  function swap32Range(rec, out, start, end) {
+    for (var i = start; i + 3 < end; i += 4) {
+      out[i - 4] = rec[i + 3];
+      out[i - 3] = rec[i + 2];
+      out[i - 2] = rec[i + 1];
+      out[i - 1] = rec[i];
+    }
+  }
+
+  // The event entries (+20..+296, 23 entries of 12 bytes) whose
+  // second dword is swap32. Proven against the Datel Xbox save for
+  // entries 8, 9, 10, 11, 12, 13, 17, 18, 19, 20 and 21; entries 1, 3
+  // and 6 rest on family evidence. The second dword of every other
+  // entry is packed data no transform settles yet and is copied.
+  var EVENT_SWAP32_DWORD2 = {
+    1: true, 3: true, 6: true, 8: true, 9: true, 10: true, 11: true,
+    12: true, 13: true, 17: true, 18: true, 19: true, 20: true, 21: true
+  };
+
   function transformRecord(rec) {
     var out = new Uint8Array(RECORD_SIZE);
-    var i;
+    var i, e, base;
 
     // Head: name, GameCube +4..+16 to Xbox +0..+12, copied.
     var unusedMarker = rec[4] === 0xFF && rec[5] === 0xFF && rec[6] === 0xFF && rec[7] === 0xFF;
@@ -281,23 +338,49 @@
     // Xbox +12..+16: the inserted constant dword 01 00 00 00.
     out[12] = 0x01;
 
-    // +20..+296 copied (open region, see the block comment).
-    out.set(rec.subarray(20, 296), 16);
+    // +20..+296: 23 event entries of 12 bytes. First dword copied,
+    // second dword swap32 for the listed entries and copied for the
+    // rest, third dword swap32.
+    for (e = 0; e < 23; e++) {
+      base = 20 + 12 * e;
+      out.set(rec.subarray(base, base + 4), base - 4);
+      if (EVENT_SWAP32_DWORD2[e]) swap32Range(rec, out, base + 4, base + 8);
+      else out.set(rec.subarray(base + 4, base + 8), base);
+      swap32Range(rec, out, base + 8, base + 12);
+    }
 
     // +296..+640: per byte bit reversal (proven).
     for (i = 296; i < 640; i++) out[i - 4] = BIT_REVERSE[rec[i]];
 
-    // +640..+2768: swap16 (proven).
+    // +640..+2768: swap16 (proven), with one exception: the 32 bit
+    // field at +668..+672 is swap32.
     swap16Range(rec, out, 640, 2768);
+    swap32Range(rec, out, 668, 672);
 
-    // +2768..+3020: swap16 (open region, see the block comment).
-    swap16Range(rec, out, 2768, 3020);
+    // +2768..+2772 copied, +2772..+2784 swap32 (the contested
+    // hybrid; moderate support, see the block comment).
+    out.set(rec.subarray(2768, 2772), 2764);
+    swap32Range(rec, out, 2772, 2784);
 
-    // +3020..+3062 copied (proven; includes the attribute block).
-    out.set(rec.subarray(3020, 3062), 3016);
+    // +2784..+2992: the grid of 26 entries of 8 bytes. Per entry:
+    // 2 bytes copied, 2 bytes swap16, 4 bytes swap32.
+    for (e = 0; e < 26; e++) {
+      base = 2784 + 8 * e;
+      out[base - 4] = rec[base];
+      out[base - 3] = rec[base + 1];
+      out[base - 2] = rec[base + 3];
+      out[base - 1] = rec[base + 2];
+      swap32Range(rec, out, base + 4, base + 8);
+    }
+
+    // +2992..+3016: six counter dwords, swap32.
+    swap32Range(rec, out, 2992, 3016);
+
+    // +3016..+3062 copied (proven; includes the attribute block).
+    out.set(rec.subarray(3016, 3062), 3012);
 
     // +3062..+3122: ten 6 byte entries, tag copied, values swap16.
-    for (var e = 3062; e < 3122; e += 6) {
+    for (e = 3062; e < 3122; e += 6) {
       out[e - 4] = rec[e];
       out[e - 3] = rec[e + 1];
       out[e - 2] = rec[e + 3];
@@ -306,8 +389,22 @@
       out[e + 1] = rec[e + 4];
     }
 
-    // +3122..+3976: swap16 (zero region, then the open tail).
-    swap16Range(rec, out, 3122, 3976);
+    // +3122..+3572: swap16 (zero in every sample).
+    swap16Range(rec, out, 3122, 3572);
+
+    // +3572..+3660: the tail counter block, 22 dwords, swap32.
+    swap32Range(rec, out, 3572, 3660);
+
+    // +3660..+3788: 16 pairs of 8 bytes, first dword copied,
+    // second dword swap32.
+    for (e = 0; e < 16; e++) {
+      base = 3660 + 8 * e;
+      out.set(rec.subarray(base, base + 4), base - 4);
+      swap32Range(rec, out, base + 4, base + 8);
+    }
+
+    // +3788..+3976: swap16 (open, flagged placeholder).
+    swap16Range(rec, out, 3788, 3976);
 
     return out;
   }
@@ -324,7 +421,7 @@
   /* ------------------------------------------------------------------ *
    * Optional edit: max rider attributes                                 *
    * ------------------------------------------------------------------ *
-   * The attribute block sits inside the +3020..+3062 span the
+   * The attribute block sits inside the +3016..+3062 span the
    * transform copies byte for byte at minus 4 (GameCube +0xBEF to
    * Xbox +0xBEB), so setting the bytes on the GameCube records before
    * the transform is equivalent to setting them on the Xbox records

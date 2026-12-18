@@ -29,6 +29,19 @@ record transform measurable: session independent structure (string
 positions, constant dwords, zero maps, pattern grids) can be compared
 even where values differ.
 
+On 2026-12-18 the tester loaded a converted save on hardware: the
+game found and listed it, then crashed at the "checking hard disk"
+step while parsing the records. The diagnosis of that crash (a full
+32 bit field census across all five save sources) is the basis of
+the corrected transform below: the Datel save, a progressed career
+written by the real Xbox game, served as the progressed Xbox
+reference the fresh port save could not be. One caution about the
+Datel sample follows from that work: it is a layout and value
+reference only. Its CRC16 and trailer verify, but its signature does
+not verify under the all zero key (it is a retail era package,
+presumably signed with the real Xbox key). The port written saves
+are the only signature reference.
+
 ## The GameCube save (.gci)
 
 A .gci file is a 0x40 byte header followed by the memory card file's raw
@@ -96,7 +109,11 @@ and the one attribute block sits exactly on the 3,976 grid).
 Datel's touches are only these: the first 8 bytes are overwritten
 with the ASCII marker `CODEJUNK`, and the file was then re-checksummed
 and re-signed (its internal CRC16 verifies over the file including
-the `CODEJUNK` bytes, so the stamp went on before the checksum). The
+the `CODEJUNK` bytes, so the stamp went on before the checksum). Its
+signature, however, does not verify under the all zero key that
+reproduces both port written saves: it is a retail era package,
+presumably signed with the real Xbox key. Treat the Datel sample as
+a layout and value reference only, never as a signature reference. The
 save is named "game CODEJUNK" in its own meta file. So the sample IS
 the game's own layout, and it pins the `Data.ssx` structure:
 
@@ -130,6 +147,21 @@ What can be said:
 
 ## The transform the converter applies
 
+Transform version: the current build is the corrected transform of
+2026-12-18. The previous build (shipped 2026-12-17) crashed the game
+on load, found by the tester's hardware test of 2026-12-18: the game
+listed the save, then died at the "checking hard disk" step. The
+fault was a whole class of 32 bit fields, 89 dwords across the
+record, that the GameCube stores big-endian and the Xbox stores
+little-endian. They need a full 32 bit reversal (called swap32
+below); the previous build copied them or swapped bytes only inside
+each 16 bit half, which rotates the value into the high half of the
+dword, so the game read values in the tens of millions to billions
+where genuine saves carry small numbers like 8, 500 or 16,620. Every
+framing check passed because the corruption was inside the records.
+The corrected regions are marked below; the items still open are
+listed under "Known unknowns".
+
 1. Validate the .gci header (game code GXB?, maker 69, internal name
    game1.ssx or game2.ssx).
 2. Locate the record array (expected at file offset 0x4880; verified by
@@ -144,32 +176,85 @@ What can be said:
      bytes. An unused slot's FF FF FF FF marker becomes zeros, as
      the game written records carry zeros there.)
    - Xbox +12..+16: the dword 01 00 00 00. It is present in all 10
-     records the game wrote. The corresponding GameCube slot (at
-     +16, where the shift places it) holds 00 00 00 00 in all 10
-     records of the sample, so no GameCube byte treatment can
-     produce the game written value; the converter writes the
-     game written constant 1. Its meaning is unknown.
-   - +20..+296: copied. Open region (the port sample is all zero
-     here); see "Known unknowns".
+     records of the save SSX3NX itself wrote. The corresponding
+     GameCube slot (at +16, where the shift places it) holds
+     00 00 00 00 in all 10 records of the sample, so no GameCube
+     byte treatment can produce the port written value; the
+     converter writes the value the target port writes. Note the
+     correction the crash diagnosis added: the Datel Xbox save
+     carries 00 00 00 00 in all 10 of its records, so this dword
+     takes both values across genuine Xbox saves. It is not a
+     fixed magic, and the Datel save must never be cited as
+     corroboration for the 01 value. Its meaning is unknown.
+   - +20..+296: 23 event entries of 12 bytes (three dwords each).
+     The first dword of each entry is copied. The third dword is
+     swap32 in every entry (proven against the Datel entries: the
+     zero byte profile of entry bytes 4..7 is exactly reversed
+     between the GameCube and Datel pools, and entry 17 is the
+     clincher, its only nonzero byte sitting at byte 7 in all 20
+     GameCube entries and at byte 4 in all 10 Datel entries). The
+     second dword is swap32 for entries 8, 9, 10, 11, 12, 13, 17,
+     18, 19, 20 and 21 (proven) and for entries 1, 3 and 6
+     (candidate level, family evidence), and is copied for entries
+     0, 2, 4, 5, 7, 14, 15 and 16, whose packed layout no
+     transform maps yet; those eight stay open. The previous build
+     copied all three dwords, so converted values read up to about
+     520 million where Datel carries a flat 8.
    - +296..+640: each byte bit reversed. Proven: 86 dwords of the
      form (value byte, 0, 0, 0), value bytes mapping by bit
      reversal (0x48 to 0x12, 0xC0 to 0x03), pattern positions
      identical in all 10 record pairs.
    - +640..+2768: bytes swapped inside each 16 bit pair. Proven
      across three sub ranges with independent anchors (byte match
-     0.965 to 1.000 against the port records).
-   - +2768..+3020: bytes swapped inside each 16 bit pair. Open
-     region (the port sample carries only a swap invariant FF
-     marker grid here); swap16 applied for consistency.
-   - +3020..+3062: copied. Proven by the near default record pair
-     (35 bytes byte identical at minus 4; swap16 scores 0.400 on
-     the same bytes). Includes the attribute block at +3055.
+     0.965 to 1.000 against the port records). One exception: the
+     field at +668..+672 is a 32 bit value and is swap32. Its
+     GameCube values are 503, 441, 495, 443, 466, 418, 421, 437,
+     457 and 451 across the ten records, identical little-endian
+     in both Xbox references; it is session independent and looks
+     structural, a table size or count like parameter near 500.
+     The previous build's swap16 left it reading about 33 million
+     in every record, the single worst crash suspect.
+   - +2768..+2772: copied. +2772..+2784: swap32. This hybrid won a
+     scoring pass over the pooled default records (Datel, port and
+     PS2 samples) against copy, swap16 and whole span swap32, and
+     reproduces a Datel default pattern exactly; support is
+     moderate, not definitive.
+   - +2784..+2992: a grid of 26 entries of 8 bytes. (An earlier
+     reading of this span as six 12 byte inventory slots was
+     wrong; the old slot offset was entry 20 plus entry 21's
+     header.) Per entry: bytes 0..1 copied, bytes 2..3 swapped
+     inside the pair, bytes 4..7 swap32. An empty entry is
+     00 FF followed by six zero bytes on both platforms (82 of 82
+     empty entries in the sources); the previous build's blanket
+     swap16 flipped every empty marker to FF 00. Filled entries
+     are settled structurally against the one progressed Datel
+     record (23 filled entries), and the 26 value dwords sit in
+     family with Datel at every position.
+   - +2992..+3016: six counter dwords, swap32 (values 0..3 in the
+     sources; the previous build read them as 65,536 to 196,608).
+   - +3016..+3062: copied. Proven by the near default record pair
+     (byte identical at minus 4; swap16 scores 0.400 on the same
+     bytes). Includes the attribute block at +3055. The copy span
+     starts at +3016, not +3020 as the previous build had it.
    - +3062..+3122: ten entries of 6 bytes; the 2 tag bytes copied,
      the 4 value bytes swapped as two 16 bit values. Proven token
      by token.
-   - +3122..+3976: bytes swapped inside each 16 bit pair. The
-     first part is zero on both platforms; the tail past +3575 is
-     an open region (see "Known unknowns").
+   - +3122..+3572: bytes swapped inside each 16 bit pair. Zero in
+     every source on both platforms (the span actually ends at
+     +3572, where the tail counter block starts, not +3575 as
+     previously written).
+   - +3572..+3660: the tail counter block, 22 dwords, swap32.
+     Datel sits in family at 20 of the 22. It carries the money
+     pair (GameCube +3620 and +3644; the tester's record 0 reads
+     16,620 and 755,619 after the fix, and up to about 3.6 billion
+     before it).
+   - +3660..+3788: 16 pairs of 8 bytes; the first dword of each
+     pair is copied, the second is swap32 (definitive for 14 of
+     the 16 pairs; the pairs at +3776 and +3784 are candidate
+     level).
+   - +3788..+3976: bytes swapped inside each 16 bit pair. Open:
+     dense packed data with no proven scalar fields in any sample;
+     swap16 kept as a flagged placeholder.
    - Xbox +3972..+3976: zero. The GameCube record's bytes end at
      Xbox +3972; both samples are zero there.
    The previous word classification heuristic (text protection plus
@@ -200,6 +285,17 @@ What can be said:
 
 ## Resolved since the first version
 
+- **The 2026-12-18 load crash.** The first shipped transform
+  crashed the game at the "checking hard disk" step on the tester's
+  hardware. Cause: a class of 89 dwords that are big-endian on
+  GameCube and little-endian on Xbox and need full 32 bit reversal,
+  which the transform had copied or half swapped instead. A census
+  across all five save sources corrected every one of the 89 (890
+  of 890 per record checks), and the region verdicts in step 4 above
+  now record the corrected treatments, including the 26 entry grid
+  that replaced the mistaken inventory slot reading and the tail
+  counter block. The corrected build is still experimental until a
+  load is confirmed on hardware.
 - **Xbox save signature.** Resolved 2026-12-17. The signature is a
   single pass HMAC-SHA1 under an all zero key over all data bytes.
   It reproduces the trailing 20 bytes of both saves SSX3NX itself
@@ -265,51 +361,54 @@ the samples (Xbox offsets are GameCube minus 4):
   bytes before the constant dword. A rename must also update
   SaveMeta.xbx and the folder id, which derive from the name.
 - **Probable: money and earnings.** GameCube +0xE24 and +0xE3C
-  (Xbox +0xE20 and +0xE38 by the shift), big-endian dwords in the
-  record tail: values like 16,620 and 755,619 across the tester's
-  riders, zero in the unused slot and in the fresh port save. The
-  leading assignment is current money at +0xE24 and lifetime
-  earnings or career score at +0xE3C. Two port saves bracketing
-  one known earn or spend settle both the assignment and the tail
-  treatment below.
+  (Xbox +0xE20 and +0xE38 by the shift), dwords inside the tail
+  counter block (GameCube +3572..+3660), whose swap32 treatment is
+  now proven against the Datel save: values like 16,620 and 755,619
+  across the tester's riders, zero in the unused slot and in the
+  fresh port save. The leading assignment is current money at
+  +0xE24 and lifetime earnings or career score at +0xE3C. Two port
+  saves bracketing one known earn or spend settle the assignment.
 - **Probable: the 88 entry bitfield array.** Xbox +0x124, 4 byte
   stride, first byte of each entry, bit reversed relative to the
   GameCube form at +0x128. Proven progress bearing (played riders
   set extra bits); what each entry indexes is unknown. Completing
   one named event in the port and diffing against the fresh
   baseline settles individual entries.
-- **Probable: six inventory slots.** GameCube +0xB80 (Xbox
-  +0xB7C), 12 bytes each; an empty slot is `00 FF` then ten zero
-  bytes, byte identical across platforms at the shift. Filled slot
-  internals are undecoded.
+- **The 26 entry grid.** GameCube +2784..+2992 (Xbox +2780), 26
+  entries of 8 bytes: an empty entry is `00 FF` then six zero
+  bytes, identical on both platforms. (This span was previously
+  misread as six 12 byte inventory slots at GameCube +0xB80; that
+  reading is refuted, the old offset lands inside entries 20 and
+  21.) What the entries hold is undecoded; their byte treatment
+  is settled in the transform above.
 - The Options save's leaderboard (130 entries, 20 byte stride) is
   also mapped: names and scores sit at minus 4 with an endian swap
   between the GameCube settings file and the port Options save.
 
 ## Known unknowns
 
-- **Three record regions.** The port written sample is a fresh
-  profile, so three GameCube regions have no progressed Xbox
-  counterpart to measure against: +20..+296 (23 event result
-  entries of 12 bytes; the converter copies them, keeping the byte
-  fields in place), +2768..+3020 (dense per rider data; the
-  converter swaps 16 bit pairs), and the tail past +3575 (career
-  counters and the money candidates; the converter maps it at
-  minus 4 with 16 bit pair swaps). In all three, the placement at
-  minus 4 follows the record wide proven shift; the byte treatment
-  is inference from the record's proven regions, and individual
-  values may come out wrong. None of the three can break the
-  framing checks. Deciding evidence for all three: one game save
-  written by SSX3NX from a progressed profile.
-- **The +12 dword's meaning.** Its game written value (01 00 00 00)
-  and position are proven from 10 of 10 game written records; the
-  GameCube sample holds 0 in the corresponding slot. Whether it is
-  a format version, a record type tag or a used flag cannot be
-  decided from save bytes, because it never varies in the only
-  Xbox sample. Independent corroboration that the field is part of
-  the shared layout, not an Xbox invention: the PS2 save is
-  byte-identical to the Xbox save (see below), so a PS2 save
-  carries the same dword at the same offset.
+- **The remaining open fields.** The crash diagnosis settled most
+  of the three formerly open regions against the progressed Datel
+  save. What stays open: the packed second dword of event entries
+  0, 2, 4, 5, 7, 14, 15 and 16 (kept copied, least destructive);
+  the second dword of entries 1, 3 and 6 (swap32 applied on family
+  evidence, candidate level); the tail pair second dwords at
+  GameCube +3776 and +3784 (swap32 applied, candidate level); the
+  contested span at +2772..+2784 (hybrid applied, moderate
+  support); and the late tail +3788..+3976 (dense packed data, no
+  proven scalars, swap16 kept as a flagged placeholder). One
+  sample settles all of them: a progressed save written by SSX3NX
+  from the tester's own Steve profile, or a played PS2 save of a
+  known GameCube profile.
+- **The +12 dword's meaning.** The port written save carries
+  01 00 00 00 in 10 of 10 records and the Datel Xbox save carries
+  00 00 00 00 in 10 of 10, so the field takes both values across
+  genuine saves and is not a fixed magic; the converter writes the
+  value the target port writes. Whether it is a format version, a
+  record type tag or a used flag cannot be decided from save
+  bytes. The PS2 save is byte-identical to the Xbox save (see
+  below), so the field is part of the shared layout, not an Xbox
+  invention.
 - **PS2 identity (corroboration, not an unknown).** The
   AmarilloNL/ssx3-recomp source imports PS2 saves (BASLUS-20772)
   into the Xbox build by copying the 39,777 data bytes verbatim
@@ -326,10 +425,13 @@ the samples (Xbox offsets are GameCube minus 4):
   Every acceptance check that exists in the port and kernel source
   (placement, enumeration, the SaveMeta name to folder check,
   exact sizes, CRC, signature) is enumerated and reproduced off
-  hardware, and the converter's output passes all of them. Whether
-  the game's own record parser additionally validates field values
-  inside the records cannot be read from any public source; it is
-  the one check only a hardware load test settles.
+  hardware, and the converter's output passes all of them. The
+  2026-12-18 hardware test proved the remaining point the hard
+  way: the game's record parser does read field values inside the
+  records, and out of family values crash it at the "checking hard
+  disk" step. The corrected transform fixes the proven class; the
+  candidate level fields listed above are the residual risk, and
+  only a hardware load of the corrected build settles them.
 - **Region.** The GameCube samples are the North America release
   (GXBE). SSX3NX is built on the PAL (European) Xbox release. If
   the two regions differ in save layout, the conversion may load
@@ -357,5 +459,5 @@ the samples (Xbox offsets are GameCube minus 4):
   header bytes, with blank texture data. No load check on them is
   known from the source.
 
-The first real test of all of this is loading a converted save in
-SSX3NX or the recomp and seeing what the game says.
+The first real test happened on 2026-12-18 and the game crashed;
+the corrected build described above is what now awaits its test.

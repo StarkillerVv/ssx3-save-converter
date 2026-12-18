@@ -11,13 +11,16 @@ uploaded anywhere.
 ## Status: experimental
 
 The save framing (folder id, meta files, sizes, trailer, CRC16 and
-the HMAC-SHA1 signature) and most of the record transform are now
-verified against saves written by SSX3NX itself, supplied by a field
-tester on 2026-12-17. A few record regions still rest on inference
-because the only port written sample is a fresh profile. No converted
-save has been confirmed loading in the game yet, so the tool stays
-experimental: back up your existing save before trying, and keep the
-backup until you have seen the converted save work.
+the HMAC-SHA1 signature) is verified against saves written by SSX3NX
+itself, supplied by a field tester on 2026-12-17. The first version
+of the record transform was load tested on hardware on 2026-12-18
+and crashed the game at the "checking hard disk" step: 32 bit fields
+had been copied or half swapped instead of fully byte reversed. That
+fault is corrected in the current build (see FORMAT.md for the
+region by region verdicts and the fields still open), but no
+corrected save has been confirmed loading in the game yet, so the
+tool stays experimental: back up your existing save before trying,
+and keep the backup until you have seen the converted save work.
 
 Details of the two formats, the transform, the per region verdicts
 and everything that is still unknown are in [FORMAT.md](FORMAT.md).
@@ -28,9 +31,10 @@ and everything that is still unknown are in [FORMAT.md](FORMAT.md).
 - Extracts the ten rider records (3,976 bytes each) from the save data.
 - Rebuilds each record in the Xbox layout: the GameCube record's
   leading dword is dropped, everything else shifts 4 bytes earlier,
-  16 bit values are byte swapped, one table region is bit reversed,
-  text and byte fields are copied, and one constant dword the Xbox
-  records carry (01 00 00 00 at +12) is inserted.
+  16 bit values are byte swapped, 32 bit values are fully byte
+  reversed, one table region is bit reversed, text and byte fields
+  are copied, and one dword the port written records carry
+  (01 00 00 00 at +12) is inserted.
 - Packages the result as a zip with the standard Xbox layout:
 
 ```
@@ -41,7 +45,7 @@ UDATA/4541003c/<save id>/SaveMeta.xbx
 UDATA/4541003c/<save id>/SaveImage.xbx
 ```
 
-For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/<save id>/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The conversion itself is still untested in game: if the game refuses the save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.
+For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/<save id>/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The corrected conversion has not been confirmed in game yet: if the game refuses the save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.
 
 For the PC recompilation build, copy the UDATA folder into wherever
 that build keeps its saves.

@@ -235,10 +235,17 @@ for (let r = 0; r < RECORD_COUNT; r++) {
   if (!srcZero) continue;
   runChecked++;
   let outZero = true;
-  // The span maps from GameCube +3122..+3574. Byte +3570 is excluded:
-  // the 16 bit pair swap puts GameCube +3575 there, and +3575 is the
-  // first byte of the GameCube tail data, not part of the zero run.
-  for (let i = 3118; i < 3570; i++) if (data[r * RECORD_SIZE + i] !== 0) outZero = false;
+  // The span maps from GameCube +3122..+3574. The tail counter block
+  // starts at GameCube +3572 (the crash diagnosis of 2026-12-18
+  // settled that; the first version of the transform placed the tail
+  // at +3575). Its first dword is swap32 to Xbox +3568..+3572, so
+  // Xbox +3568 holds GameCube +3575, the counter dword's low byte,
+  // which is not part of the zero run and is excluded here. Xbox
+  // +3569..+3571 hold GameCube +3574..+3572, which the source scan
+  // above does cover, so they are checked.
+  for (let i = 3118; i < 3568; i++) if (data[r * RECORD_SIZE + i] !== 0) outZero = false;
+  if (data[r * RECORD_SIZE + 3569] !== 0) outZero = false;
+  if (data[r * RECORD_SIZE + 3570] !== 0) outZero = false;
   if (data[r * RECORD_SIZE + 3571] !== 0) outZero = false;
   if (outZero) runOk++;
 }
