@@ -1,4 +1,4 @@
-# SSX 3 Save Converter
+# SSX 3 Save Editor and Converter
 
 Convert an SSX 3 GameCube save (.gci) into the Xbox save format used by
 the original Xbox version and by SSX3NX, the Switch port built on it.
