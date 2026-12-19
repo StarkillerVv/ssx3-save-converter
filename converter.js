@@ -4,9 +4,12 @@
  * Works in the browser (window.SSX3Converter) and in Node (module.exports)
  * so the exact same code that runs on the page is what the test harness runs.
  *
- * EXPERIMENTAL. The framing (folder id, meta files, sizes, trailer,
- * CRC16, HMAC-SHA1 signature) is verified against saves written by
- * SSX3NX itself, supplied by a field tester on 2026-12-17.
+ * Hardware tested, confirmed in game on 2026-12-19 (career save
+ * loads, attributes, lodge items, money and all peaks intact;
+ * options save records carry over). The framing (folder id, meta
+ * files, sizes, trailer, CRC16, HMAC-SHA1 signature) is verified
+ * against saves written by SSX3NX itself, supplied by a field
+ * tester on 2026-12-17.
  *
  * Transform history: the first version of the record transform was
  * load tested on hardware on 2026-12-18 and CRASHED the game at the
@@ -17,8 +20,10 @@
  * the millions where genuine saves carry small numbers. The transform
  * below is the corrected version (full 32 bit reversal where the
  * samples prove it; see FORMAT.md for the per region verdicts and the
- * items still open). It is still experimental until a converted save
- * is confirmed loading on hardware.
+ * items still open). A second fix on 2026-12-19 corrected the peak
+ * progress block (entries 86 and 87 of the bitfield array, the bit
+ * reversed field and the BE32 counter after it); the tester confirmed
+ * the same day that all peaks are unlocked and playable.
  *
  * No em dashes in this file by project rule; plain hyphens only.
  */

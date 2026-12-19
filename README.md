@@ -8,19 +8,21 @@ the original Xbox version and by SSX3NX, the Switch port built on it.
 The conversion runs entirely on the page, in your browser. No file is
 uploaded anywhere.
 
-## Status: experimental
+## Status: hardware tested
 
 The save framing (folder id, meta files, sizes, trailer, CRC16 and
 the HMAC-SHA1 signature) is verified against saves written by SSX3NX
-itself, supplied by a field tester on 2026-12-17. The first version
-of the record transform was load tested on hardware on 2026-12-18
-and crashed the game at the "checking hard disk" step: 32 bit fields
-had been copied or half swapped instead of fully byte reversed. That
-fault is corrected in the current build (see FORMAT.md for the
-region by region verdicts and the fields still open), but no
-corrected save has been confirmed loading in the game yet, so the
-tool stays experimental: back up your existing save before trying,
-and keep the backup until you have seen the converted save work.
+itself, supplied by a field tester on 2026-12-17, and the full
+conversion is confirmed working in the game as of 2026-12-19: the
+converted career save loads with attributes, lodge items and money
+intact and all peaks unlocked and playable, and the converted
+options save carries its course records over. The first version of
+the record transform was load tested on hardware on 2026-12-18 and
+crashed the game at the "checking hard disk" step (32 bit fields
+copied or half swapped instead of fully byte reversed), and the
+first fix still brought peaks 2 and 3 back locked; both faults are
+fixed, see FORMAT.md for the region by region verdicts. Backing up
+your existing save before replacing it is still just good practice.
 
 Details of the two formats, the transform, the per region verdicts
 and everything that is still unknown are in [FORMAT.md](FORMAT.md).
