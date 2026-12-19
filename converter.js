@@ -224,11 +224,28 @@
    *               transform settles yet; those stay OPEN. The first
    *               version of this converter copied all three dwords,
    *               which is part of what crashed the game on load.
-   *   +296..+640  per byte bit reversal. PROVEN: 86 dwords of the form
-   *               (value byte, 0, 0, 0) whose value bytes map by bit
-   *               reversal (0x48 to 0x12, 0xC0 to 0x03), pattern
-   *               positions identical in all 10 record pairs.
-   *   +640..+2768 bytes swapped inside each 16 bit pair. PROVEN:
+   *   +296..+652  per byte bit reversal. PROVEN: the bitfield array
+   *               of dwords of the form (value byte, 0, 0, 0) whose
+   *               value bytes map by bit reversal (0x48 to 0x12, 0xC0
+   *               to 0x03), pattern positions identical in all 10
+   *               record pairs. The array has 88 entries, not 86: it
+   *               runs to +648, and the dword at +648..+652 is a
+   *               per byte bit reversed field as well (the unplayed
+   *               GameCube bytes 03 FF F0 00 map to C0 FF 0F 00, the
+   *               exact bytes the port itself writes, and a played
+   *               GameCube record maps byte for byte onto the played
+   *               Datel record). The first two versions stopped the
+   *               bit reversal at +640 and swap16'd the rest, which
+   *               zeroed the value bytes of entries 86 and 87 in
+   *               every record; those entries carry progress in the
+   *               heavily played record. Fixed 2026-12-19.
+   *   +652..+656  a 32 bit counter, swap32. PROVEN by byte form:
+   *               00 00 00 xx in all 20 GameCube records, xx 00 00 00
+   *               in all 20 Xbox records; the value is 17 in unplayed
+   *               records and rises to at most 21 with play. The
+   *               first two versions swap16'd it, so the game read
+   *               the value times 65,536. Fixed 2026-12-19.
+   *   +656..+2768 bytes swapped inside each 16 bit pair. PROVEN:
    *               big-endian 16 bit values become little-endian;
    *               byte match 0.965 to 1.000 against the port records
    *               across three sub ranges with independent anchors.
@@ -278,6 +295,13 @@
    *   +3788..+3976 bytes swapped inside each 16 bit pair. OPEN: dense
    *               packed data with no proven scalar fields in any
    *               sample; swap16 is kept as a flagged placeholder.
+   *               Two anchors inside it are proven copied, not
+   *               swapped, by the played Datel record: the head dword
+   *               at +3860..+3864, of the form (value, 0, 0, 0) on
+   *               both platforms, and the byte pair at +3896..+3898
+   *               (60 C3 in the same order at the same offset on both
+   *               platforms). Those two spots are copied since
+   *               2026-12-19; the rest of the blob stays swap16.
    *
    * The last 4 bytes of the Xbox record (+3972..+3976) have no
    * GameCube source (the GameCube record's bytes end at Xbox +3972)
@@ -349,12 +373,16 @@
       swap32Range(rec, out, base + 8, base + 12);
     }
 
-    // +296..+640: per byte bit reversal (proven).
-    for (i = 296; i < 640; i++) out[i - 4] = BIT_REVERSE[rec[i]];
+    // +296..+652: per byte bit reversal (proven). The bitfield
+    // array has 88 entries and runs to +648; the dword at
+    // +648..+652 is bit reversed per byte as well.
+    for (i = 296; i < 652; i++) out[i - 4] = BIT_REVERSE[rec[i]];
 
-    // +640..+2768: swap16 (proven), with one exception: the 32 bit
-    // field at +668..+672 is swap32.
-    swap16Range(rec, out, 640, 2768);
+    // +656..+2768: swap16 (proven), with two exceptions: the 32 bit
+    // counter at +652..+656 is swap32, and the 32 bit field at
+    // +668..+672 is swap32.
+    swap16Range(rec, out, 656, 2768);
+    swap32Range(rec, out, 652, 656);
     swap32Range(rec, out, 668, 672);
 
     // +2768..+2772 copied, +2772..+2784 swap32 (the contested
@@ -403,8 +431,12 @@
       swap32Range(rec, out, base + 4, base + 8);
     }
 
-    // +3788..+3976: swap16 (open, flagged placeholder).
+    // +3788..+3976: swap16 (open, flagged placeholder), except the
+    // two Datel proven copy anchors: the head dword at +3860..+3864
+    // and the byte pair at +3896..+3898.
     swap16Range(rec, out, 3788, 3976);
+    out.set(rec.subarray(3860, 3864), 3856);
+    out.set(rec.subarray(3896, 3898), 3892);
 
     return out;
   }
@@ -692,6 +724,123 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * The options save (settings.ssx)                                    *
+   * ------------------------------------------------------------------ *
+   * SSX 3 keeps a second save next to the career save: the options
+   * save, internal GameCube name settings.ssx, which holds the
+   * course record leaderboard. Its container differs from the career
+   * save: the GameCube payload is a single 2,640 byte block at file
+   * offset 0x4880 (a 4 byte leading dword, a 16 byte header, the
+   * 2,600 byte leaderboard of 130 entries of 20 bytes, a 16 byte
+   * tail, and a 4 byte internal checksum: the same CRC16 as the
+   * career save, over payload bytes +4..+2636, stored big-endian at
+   * payload +2638). The Xbox file is 2,656 bytes: 16 byte header,
+   * the leaderboard, 16 byte tail, the CRC16 dword and the HMAC-SHA1
+   * signature under the all zero key, with NO 13 byte trailer (the
+   * trailer is a career save only feature).
+   *
+   * The leaderboard transform is proven: 7 entries match exactly
+   * between the tester's GameCube settings file and the save
+   * SSX3NX itself wrote, including large scores. Per entry the
+   * 12 name bytes are copied and the two dwords (score, and a small
+   * index) are swap32, at payload offset minus 4 like the career
+   * save.
+   *
+   * The 16 byte header and the 16 byte tail do NOT map between the
+   * platforms under copy, swap16, swap32 or per byte bit reversal,
+   * and no checksum relation was found. The converter writes the
+   * header and tail of the save SSX3NX itself wrote, verbatim.
+   * What lives in those 32 bytes is not known; if the GameCube
+   * settings file carries real settings values there, they are not
+   * carried over. The leaderboard, which is what the options save
+   * was asked for, converts fully.
+   */
+
+  var SETTINGS_PAYLOAD_SIZE = 2640;
+  var OPTIONS_DATA_SIZE = 2636; // data bytes before the signature
+  // Header and tail of the options save SSX3NX itself wrote (a fresh
+  // default options save supplied 2026-12-19), written verbatim; see
+  // the block comment above for why.
+  var OPTIONS_HEADER = [
+    0xAA, 0x1A, 0x0F, 0x12, 0x04, 0x00, 0x00, 0x00,
+    0x21, 0x03, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00
+  ];
+  var OPTIONS_TAIL = [
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0xB6, 0x04, 0x00, 0x01, 0xCC, 0x0D, 0x00
+  ];
+
+  function parseSettingsGci(input) {
+    var bytes = (input instanceof Uint8Array) ? input : new Uint8Array(input);
+    if (bytes.length < 0x4880 + SETTINGS_PAYLOAD_SIZE) {
+      throw new Error('File is too small to be an SSX 3 settings .gci file.');
+    }
+    if (bytes[0] !== 0x47 || bytes[1] !== 0x58 || bytes[2] !== 0x42 || bytes[3] !== 0x45) {
+      throw new Error('Missing GXBE game code. This does not look like an SSX 3 GameCube save file.');
+    }
+    var internalName = '';
+    for (var i = 8; i < 40 && bytes[i] !== 0; i++) internalName += String.fromCharCode(bytes[i]);
+    if (internalName !== 'settings.ssx') {
+      throw new Error('Unexpected internal file name "' + internalName + '" (expected settings.ssx). This is not the SSX 3 options save.');
+    }
+    var payload = bytes.subarray(0x4880, 0x4880 + SETTINGS_PAYLOAD_SIZE);
+    // The settings file carries its own CRC16: over payload bytes
+    // +4..+2636, stored big-endian at payload +2638.
+    var stored = (payload[2638] << 8) | payload[2639];
+    var computed = crc16SaveData(payload.subarray(4, 2636), 2632);
+    if (stored !== computed) {
+      throw new Error('Settings file checksum mismatch (stored 0x' + stored.toString(16) +
+        ', computed 0x' + computed.toString(16) + '). The file looks damaged.');
+    }
+    return { payload: payload, warnings: [] };
+  }
+
+  function buildOptionsDataSsx(payload) {
+    var out = new Uint8Array(OPTIONS_DATA_SIZE + SIGNATURE_SIZE);
+    out.set(OPTIONS_HEADER, 0);
+    // Leaderboard: 130 entries of 20 bytes at payload +20, landing
+    // at output +16. Name copied, both dwords swap32.
+    for (var e = 0; e < 130; e++) {
+      var g = 20 + 20 * e, o = 16 + 20 * e, j;
+      for (j = 0; j < 12; j++) out[o + j] = payload[g + j];
+      out[o + 12] = payload[g + 15]; out[o + 13] = payload[g + 14];
+      out[o + 14] = payload[g + 13]; out[o + 15] = payload[g + 12];
+      out[o + 16] = payload[g + 19]; out[o + 17] = payload[g + 18];
+      out[o + 18] = payload[g + 17]; out[o + 19] = payload[g + 16];
+    }
+    out.set(OPTIONS_TAIL, 2616);
+    var crc = crc16SaveData(out, 2632);
+    out[2632] = crc & 0xFF;
+    out[2633] = (crc >> 8) & 0xFF;
+    // out[2634] and out[2635] stay zero, as in the port written save.
+    var sig = hmacSha1(new Uint8Array(16), out.subarray(0, OPTIONS_DATA_SIZE));
+    out.set(sig, OPTIONS_DATA_SIZE);
+    return out;
+  }
+
+  function buildOptionsXboxSave(input) {
+    var parsed = parseSettingsGci(input);
+    var dataSsx = buildOptionsDataSsx(parsed.payload);
+    var saveName = 'Options';
+    var saveId = xapiSaveId(saveName);
+    var base = 'UDATA/' + TITLE_ID + '/';
+    var saveDir = base + saveId + '/';
+    var files = [
+      { path: base + 'TitleMeta.xbx', data: utf16leWithBom('TitleName=SSX 3\r\n') },
+      { path: base + 'TitleImage.xbx', data: makeXpr0(10240) },
+      { path: saveDir + 'Data.ssx', data: dataSsx },
+      { path: saveDir + 'SaveMeta.xbx', data: utf16leWithBom('Name=' + saveName + '\r\n') },
+      { path: saveDir + 'SaveImage.xbx', data: makeXpr0(4096) }
+    ];
+    return {
+      files: files,
+      saveName: saveName,
+      saveId: saveId,
+      warnings: parsed.warnings
+    };
+  }
+
+  /* ------------------------------------------------------------------ *
    * Minimal ZIP writer (stored entries, no compression)                 *
    * ------------------------------------------------------------------ */
 
@@ -764,6 +913,9 @@
 
   return {
     parseGci: parseGci,
+    parseSettingsGci: parseSettingsGci,
+    buildOptionsXboxSave: buildOptionsXboxSave,
+    buildOptionsDataSsx: buildOptionsDataSsx,
     transformRecord: transformRecord,
     transformRecords: transformRecords,
     applyMaxAttributes: applyMaxAttributes,

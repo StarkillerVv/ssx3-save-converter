@@ -200,11 +200,26 @@ listed under "Known unknowns".
      transform maps yet; those eight stay open. The previous build
      copied all three dwords, so converted values read up to about
      520 million where Datel carries a flat 8.
-   - +296..+640: each byte bit reversed. Proven: 86 dwords of the
-     form (value byte, 0, 0, 0), value bytes mapping by bit
-     reversal (0x48 to 0x12, 0xC0 to 0x03), pattern positions
-     identical in all 10 record pairs.
-   - +640..+2768: bytes swapped inside each 16 bit pair. Proven
+   - +296..+652: each byte bit reversed. Proven: the bitfield
+     array of dwords of the form (value byte, 0, 0, 0), value
+     bytes mapping by bit reversal (0x48 to 0x12, 0xC0 to 0x03),
+     pattern positions identical in all 10 record pairs. The
+     array has 88 entries and runs to +648, not 86 entries to
+     +640 as the previous build had it, and the dword at
+     +648..+652 is bit reversed per byte as well (an unplayed
+     record's 03 FF F0 00 maps to C0 FF 0F 00, the exact bytes
+     the port writes; a played record maps byte for byte onto
+     the played Datel record). The previous build swap16'd
+     +640 onward, which zeroed the value bytes of entries 86
+     and 87 in every record; in the tester's heavily played
+     record those entries carry progress values (0x50 and 0x78,
+     mapping to 0x0A and 0x1E).
+   - +652..+656: a 32 bit counter, swap32. Proven by byte form
+     (00 00 00 xx in all 20 GameCube records, xx 00 00 00 in
+     all 20 Xbox records); 17 in unplayed records, rising to
+     at most 21 with play. The previous build swap16'd it, so
+     the game read the value times 65,536.
+   - +656..+2768: bytes swapped inside each 16 bit pair. Proven
      across three sub ranges with independent anchors (byte match
      0.965 to 1.000 against the port records). One exception: the
      field at +668..+672 is a 32 bit value and is swap32. Its
@@ -254,7 +269,14 @@ listed under "Known unknowns".
      level).
    - +3788..+3976: bytes swapped inside each 16 bit pair. Open:
      dense packed data with no proven scalar fields in any sample;
-     swap16 kept as a flagged placeholder.
+     swap16 kept as a flagged placeholder. Two anchors inside it
+     are proven copied, not swapped, by the played Datel record:
+     the head dword at +3860..+3864, of the form (value, 0, 0, 0)
+     on both platforms, and the byte pair at +3896..+3898
+     (60 C3, same order at the same offset on both platforms).
+     Those two spots are copied since 2026-12-19; the rest of the
+     blob stays swap16, and its full treatment stays unsettled
+     without a progressed port written save.
    - Xbox +3972..+3976: zero. The GameCube record's bytes end at
      Xbox +3972; both samples are zero there.
    The previous word classification heuristic (text protection plus
@@ -294,8 +316,8 @@ listed under "Known unknowns".
   of 890 per record checks), and the region verdicts in step 4 above
   now record the corrected treatments, including the 26 entry grid
   that replaced the mistaken inventory slot reading and the tail
-  counter block. The corrected build is still experimental until a
-  load is confirmed on hardware.
+  counter block. The corrected build was load tested on 2026-12-19
+  and loads (see the next entry).
 - **Xbox save signature.** Resolved 2026-12-17. The signature is a
   single pass HMAC-SHA1 under an all zero key over all data bytes.
   It reproduces the trailing 20 bytes of both saves SSX3NX itself
@@ -329,6 +351,43 @@ listed under "Known unknowns".
   the 7 byte rider attribute block (see the record table). The
   Datel package is a maxed attribute save; its "Start With Max
   Money" name does not describe a text money field.
+- **The 2026-12-19 load test and the locked peaks.** The corrected
+  build (commit c350ef8) was load tested by the tester on
+  2026-12-19: the converted Steve save loads in SSX3NX, with
+  character attributes, lodge items and money intact, and peak 1
+  medals and completed challenges showing. One defect: peaks 2
+  and 3 were locked, as if never played. A byte level re-audit
+  against all five sources found the cause class: the transform
+  still mishandled the block at GameCube +640..+656, immediately
+  after the proven progress bearing bitfield array. The array
+  has 88 entries, not 86, so entries 86 and 87 were swap16'd
+  (their value bytes read as zero); the dword at +648..+652 is
+  bit reversed per byte, not swap16; and the counter at
+  +652..+656 is swap32, not swap16 (it read as the value times
+  65,536). All three are proven against the port written and
+  Datel saves (see step 4), and the fixed output differs from
+  the load tested build only in that block and in the two
+  proven copy anchors in the tail blob. Whether that block is
+  what the game gates the peaks on cannot be proven from save
+  bytes alone; the deciding test is a hardware load of the
+  fixed build, which the tester has offered to run.
+- **The Options save.** The converter converts the options save
+  (GameCube settings.ssx) since 2026-12-19. Its container: a
+  single 2,640 byte payload at file offset 0x4880 (4 byte leading
+  dword, 16 byte header, the 2,600 byte leaderboard of 130
+  entries of 20 bytes, 16 byte tail, and an internal CRC16 over
+  payload bytes +4..+2636 stored big-endian at payload +2638,
+  which the converter verifies on input). The Xbox file is
+  2,656 bytes with the same CRC and signature framing as the
+  career save but no 13 byte trailer. The leaderboard transform
+  (name copied, score and index dwords swap32, at minus 4) is
+  proven by 7 exact entry matches between the tester's GameCube
+  settings file and the port written Options save, including
+  large scores. The header and tail do not map under any tested
+  treatment; the converter writes the port written save's header
+  and tail verbatim, so any GameCube side values in those 32
+  bytes are not carried over. The options conversion has not
+  been load tested in game yet.
 
 ## Save edit possibilities
 
@@ -395,8 +454,9 @@ the samples (Xbox offsets are GameCube minus 4):
   evidence, candidate level); the tail pair second dwords at
   GameCube +3776 and +3784 (swap32 applied, candidate level); the
   contested span at +2772..+2784 (hybrid applied, moderate
-  support); and the late tail +3788..+3976 (dense packed data, no
-  proven scalars, swap16 kept as a flagged placeholder). One
+  support); and the late tail +3788..+3976 (dense packed data,
+  swap16 kept as a flagged placeholder except the two proven
+  copy anchors at +3860 and +3896). One
   sample settles all of them: a progressed save written by SSX3NX
   from the tester's own Steve profile, or a played PS2 save of a
   known GameCube profile.
@@ -449,10 +509,14 @@ the samples (Xbox offsets are GameCube minus 4):
   maps to the port Options save with the same minus 4 shift
   (leaderboard names and scores proven at the shift), but the 16
   byte header and the post leaderboard tail do not map byte for
-  byte; they likely hold a checksum and small counts. The
-  converter does not convert settings or Options files. Deciding
-  evidence: a GameCube settings file and a port Options file saved
-  in the same session, or the options save source.
+  byte under copy, swap16, swap32 or per byte bit reversal, and
+  no checksum relation was found; they likely hold small counts
+  and state. The converter converts the options save with the
+  port written header and tail verbatim (see "Resolved since the
+  first version"), so the leaderboard converts fully and those
+  32 bytes do not. Deciding evidence: a GameCube settings file
+  and a port Options file saved in the same session, or the
+  options save source.
 - **XPR0 image payloads.** Game written saves carry real texture
   data in SaveImage.xbx and TitleImage.xbx; the converter's
   generated files match the port's in size and in the first 16
@@ -460,4 +524,6 @@ the samples (Xbox offsets are GameCube minus 4):
   known from the source.
 
 The first real test happened on 2026-12-18 and the game crashed;
-the corrected build described above is what now awaits its test.
+the corrected build loaded on 2026-12-19 with one defect (peaks 2
+and 3 locked). The build described above, with the +640..+656
+block fixed, is what now awaits its test.

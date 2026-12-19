@@ -54,7 +54,7 @@
   <p class="sub">GameCube (.gci) to Xbox / SSX3NX format. Runs entirely in your browser: your save file is never uploaded anywhere.</p>
 
   <div class="warn">
-    <p><strong>Experimental.</strong> The save framing is verified against saves written by SSX3NX itself. The first version of this converter was load tested in the game on 2026-12-18 and crashed it at the "checking hard disk" step: 32 bit values had been copied or half swapped instead of fully byte reversed. That fault is corrected in this build, but the corrected conversion has not been confirmed in game yet, and a few record fields still rest on inference, so back up your save first.</p>
+    <p><strong>Experimental.</strong> The save framing is verified against saves written by SSX3NX itself. The first version of this converter was load tested in the game on 2026-12-18 and crashed it at the "checking hard disk" step: 32 bit values had been copied or half swapped instead of fully byte reversed. The corrected build was load tested on 2026-12-19 and the save loads, with character attributes, lodge items and money intact. That test found one defect: peaks 2 and 3 came back locked, because the last block of the progress table and one small counter next to it were still half swapped. That is fixed in this build, but the peak fix itself has not been confirmed in game yet, and a few record fields still rest on inference, so back up your save first.</p>
     <p><strong>Back up your existing Xbox / SSX3NX save first.</strong> Do not overwrite the only copy of a save you care about.</p>
   </div>
 
@@ -71,33 +71,35 @@
   <div id="status" aria-live="polite"></div>
 
   <h2>Ready made example saves</h2>
-  <p>These two zips are ready converted saves for the profile "Steve", built from a real GameCube save with this converter. They are here so the conversion can be load tested without converting anything first.</p>
+  <p>These three zips are ready converted saves for the profile "Steve", built from a real GameCube save with this converter. They are here so the conversion can be load tested without converting anything first.</p>
   <ul>
     <li><a href="ssx3-converted-steve-for-ssx3nx.zip">ssx3-converted-steve-for-ssx3nx.zip</a>: the plain conversion, exactly as the converter produces it.</li>
     <li><a href="ssx3-converted-steve-maxed-for-ssx3nx.zip">ssx3-converted-steve-maxed-for-ssx3nx.zip</a>: the same save with the max rider attributes option applied (every rider at 11.0).</li>
+    <li><a href="ssx3-converted-steve-options-for-ssx3nx.zip">ssx3-converted-steve-options-for-ssx3nx.zip</a>: Steve's options save (the course record leaderboard), converted from his GameCube settings file. It installs next to the career save, in its own save folder.</li>
   </ul>
   <p>To use one: unzip it and copy the UDATA folder into the game folder on your SD card, so the save ends up at <code>sd:/switch/ssx3nx/game/UDATA/4541003c/</code>. If an older broken conversion is still on the card, delete its folder <code>43E47E605266</code> first, so only the new save is in place for the test.</p>
 
   <h2>What you need</h2>
   <ul>
-    <li>An SSX 3 GameCube save in .gci format (for example one exported from a memory card, or a save file for the GameCube version). The internal card file must be <code>game1.ssx</code>.</li>
+    <li>An SSX 3 GameCube save in .gci format (for example one exported from a memory card, or a save file for the GameCube version). The internal card file must be <code>game1.ssx</code> for the career save, or <code>settings.ssx</code> for the options save. Drop whichever one you want to convert; the page tells them apart.</li>
     <li>Your own copy of SSX 3 for the original Xbox (PAL / European version for SSX3NX). This tool converts save data only; it contains no game data.</li>
     <li>A place to put the result: the SSX3NX Switch port, or the PC recompilation, wherever that build keeps its <code>UDATA</code> folder.</li>
   </ul>
 
   <h2>How to use the result</h2>
   <p>The download is a zip containing a <code>UDATA/4541003c/...</code> folder tree, the same layout a real Xbox SSX 3 save uses.</p>
-  <p>For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/&lt;save id&gt;/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The corrected conversion has not been confirmed in game yet: if the game refuses the save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.</p>
+  <p>For SSX3NX: unzip and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/&lt;save id&gt;/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Ignore the Partition*.img files next to the game folder. The port's own readme says saves are in them, but they hold no save files and cannot be opened or mounted on a PC. The career conversion is confirmed loading in game as of 2026-12-19; if the game refuses a save or calls it unusable, that is the conversion check failing, not the placement, and a report of the exact message helps.</p>
   <p>For the PC recompilation build, copy the <code>UDATA</code> folder into wherever that build keeps its saves, next to any existing saves. Keep your backup until you have seen the converted save load in the game.</p>
 
   <h2>How it works</h2>
   <p>A GameCube save stores ten fixed size rider records (3,976 bytes each). The Xbox version stores the same records at the same size, but laid out differently: the GameCube record's leading dword is gone, everything else sits 4 bytes earlier, 16 bit numbers are little-endian instead of big-endian, one table region stores its bytes bit reversed, and each record carries a constant dword (01 00 00 00 at offset 12) that the GameCube records do not have. All of that was measured against saves written by SSX3NX itself, not guessed.</p>
   <p>This page extracts the ten records from the .gci file, rebuilds them in the Xbox layout, frames them with the trailer, CRC and signature the game itself writes (the signature construction is proven against the port's own saves), and packages the result as an Xbox <code>UDATA</code> save folder (with generated meta files and placeholder icon files) inside a zip. The full format notes, including the per region verdicts and what is still inference, are in <a href="https://github.com/StarkillerVv/ssx3-save-converter/blob/main/FORMAT.md">FORMAT.md</a> in the <a href="https://github.com/StarkillerVv/ssx3-save-converter">source repo</a>.</p>
   <p>The optional max attributes checkbox uses one of the few save edits that is fully mapped: each rider record carries 7 attribute bytes (one per attribute, stored as the attribute value times 5, so the 11.0 maximum is 55 in each byte). With the option on, those bytes are set to the maximum in every record that carries a real attribute block, before the same framing and signing as a plain conversion. It is off by default, and with it off the output is byte for byte the plain conversion.</p>
+  <p>The options save converts too. It is a different, smaller container: one 2,600 byte leaderboard of 130 course record entries, each a 12 byte name and two 32 bit values, byte reversed the same way as the career save's values. The leaderboard transform is proven entry for entry against a save SSX3NX itself wrote. The 16 byte header and tail of the options file do not map between the two platforms under any treatment that was tested, so the converter writes the header and tail of the port's own options save verbatim; what those bytes hold is not known, and the options conversion has not been load tested in game yet.</p>
 
   <h2>Known unknowns</h2>
   <ul>
-    <li>Three record regions (an event results block, one dense per rider region, and the record tail that holds career counters) cannot be verified yet, because the only save SSX3NX has provided for analysis is a fresh profile where those regions are empty. Their byte treatment follows the record's proven patterns; a progressed port written save would settle them.</li>
+    <li>One dense packed region in the record tail still rests on the record's proven patterns rather than direct proof; two spots inside it are proven copied and are handled, the rest would take a progressed port written save to settle.</li>
     <li>The tested GameCube save is the North America release and the Xbox game used by SSX3NX is the PAL release. Region differences in the save layout, if any, are unknown.</li>
     <li>The icon files in the zip are blank placeholders generated by the page, not the game's real icon art. No load check on them is known.</li>
   </ul>
@@ -118,13 +120,25 @@
   var status = document.getElementById('status');
   var currentBytes = null;
   var currentInfo = null;
+  var currentKind = null;
 
   function setStatus(html) { status.innerHTML = html; }
 
+  function internalName(bytes) {
+    var s = '';
+    for (var i = 8; i < 40 && bytes[i] !== 0; i++) s += String.fromCharCode(bytes[i]);
+    return s;
+  }
+
   function describe(result) {
     var lines = [];
-    lines.push('<span class="ok">Valid SSX 3 GameCube save.</span>');
-    lines.push('Profile name: ' + escapeHtml(result.profileName));
+    if (currentKind === 'options') {
+      lines.push('<span class="ok">Valid SSX 3 GameCube options save.</span>');
+      lines.push('This is the options save (course records). It converts to its own Xbox save folder, next to the career save.');
+    } else {
+      lines.push('<span class="ok">Valid SSX 3 GameCube save.</span>');
+      lines.push('Profile name: ' + escapeHtml(result.profileName));
+    }
     result.warnings.forEach(function (w) {
       lines.push('<span class="note">Note: ' + escapeHtml(w) + '</span>');
     });
@@ -140,13 +154,21 @@
   function handleFile(file) {
     currentBytes = null;
     currentInfo = null;
+    currentKind = null;
     button.disabled = true;
     if (!file) return;
     var reader = new FileReader();
     reader.onload = function () {
       try {
         var bytes = new Uint8Array(reader.result);
-        var info = SSX3Converter.buildXboxSave(bytes);
+        var info;
+        if (internalName(bytes) === 'settings.ssx') {
+          info = SSX3Converter.buildOptionsXboxSave(bytes);
+          currentKind = 'options';
+        } else {
+          info = SSX3Converter.buildXboxSave(bytes);
+          currentKind = 'game';
+        }
         currentBytes = bytes;
         currentInfo = info;
         setStatus(describe(info));
@@ -179,6 +201,21 @@
 
   button.addEventListener('click', function () {
     if (!currentBytes) return;
+    if (currentKind === 'options') {
+      var oinfo = SSX3Converter.buildOptionsXboxSave(currentBytes);
+      var ozip = SSX3Converter.makeZip(oinfo.files);
+      var oblob = new Blob([ozip], { type: 'application/zip' });
+      var ourl = URL.createObjectURL(oblob);
+      var oa = document.createElement('a');
+      oa.href = ourl;
+      oa.download = 'ssx3-xbox-options-save.zip';
+      document.body.appendChild(oa);
+      oa.click();
+      oa.remove();
+      setTimeout(function () { URL.revokeObjectURL(ourl); }, 5000);
+      setStatus(describe(oinfo) + '\n<span class="ok">Downloaded ssx3-xbox-options-save.zip.</span> Unzip it and copy the UDATA folder into your port or recomp save location, next to the career save. Keep your backup until the save has loaded in the game.');
+      return;
+    }
     var info = SSX3Converter.buildXboxSave(currentBytes, { maxAttributes: maxAttr.checked });
     var zip = SSX3Converter.makeZip(info.files);
     var blob = new Blob([zip], { type: 'application/zip' });
