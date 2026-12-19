@@ -501,6 +501,80 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Save editor support: per rider attribute values                    *
+   * ------------------------------------------------------------------ *
+   * The editor page reads the 7 attribute bytes of every record and
+   * writes chosen values back into the same bytes. The attribute
+   * block is the one record field whose layout, legal range and byte
+   * treatment are fully proven (see FORMAT.md, "Save edit
+   * possibilities"), so it is the only field the editor touches.
+   * Money and the progress bitfield stay read only in the samples:
+   * their exact fields are not proven, and this code never writes a
+   * field it cannot prove.
+   *
+   * The byte to attribute name order below follows the FAQ listing
+   * (Acceleration, Edging, Speed, Spin, Stability, Toughness,
+   * Tricks). FORMAT.md records that order as probable, not proven.
+   */
+
+  var ATTRIBUTE_NAMES = [
+    'Acceleration', 'Edging', 'Speed', 'Spin',
+    'Stability', 'Toughness', 'Tricks'
+  ];
+  var ATTRIBUTE_MIN_BYTE = 5;  // attribute 1.0, the lowest the game stores
+  var ATTRIBUTE_STEP = 1;      // one stored unit is 0.2 of an attribute point
+
+  // Parse a career .gci and report each record's attribute state.
+  // Returns { profileName, warnings, riders } where riders[r] is
+  // { index, editable, attributes } with attributes the 7 stored
+  // bytes (attribute x 5). A record is editable under the same slot
+  // rule as the max attributes option: unused slots (FF FF FF FF
+  // name marker) and records with an all zero attribute block are
+  // not editable.
+  function getRiders(input) {
+    var parsed = parseGci(input);
+    var riders = [];
+    for (var r = 0; r < RECORD_COUNT; r++) {
+      var rec = parsed.records.subarray(r * RECORD_SIZE, (r + 1) * RECORD_SIZE);
+      var attrs = [];
+      for (var i = 0; i < 7; i++) attrs.push(rec[ATTRIBUTE_OFFSET + i]);
+      riders.push({
+        index: r,
+        editable: recordCarriesAttributes(rec),
+        attributes: attrs
+      });
+    }
+    return { profileName: parsed.profileName, warnings: parsed.warnings, riders: riders };
+  }
+
+  // Apply chosen attribute values to a copy of the records.
+  // `edits` is an array indexed by record number; each entry is
+  // either null (leave the record alone) or an array of 7 stored
+  // values (attribute x 5), clamped to the legal 5..55 range.
+  // Records that do not carry attributes are skipped even if an
+  // entry is supplied for them. Returns { records, edited }.
+  // The input array is never modified.
+  function applyAttributeValues(records, edits) {
+    var out = new Uint8Array(records);
+    var edited = 0;
+    for (var r = 0; r < RECORD_COUNT; r++) {
+      var vals = edits ? edits[r] : null;
+      if (!vals) continue;
+      var rec = out.subarray(r * RECORD_SIZE, (r + 1) * RECORD_SIZE);
+      if (!recordCarriesAttributes(rec)) continue;
+      for (var i = 0; i < 7; i++) {
+        var v = Math.round(Number(vals[i]));
+        if (!isFinite(v)) v = rec[ATTRIBUTE_OFFSET + i];
+        if (v < ATTRIBUTE_MIN_BYTE) v = ATTRIBUTE_MIN_BYTE;
+        if (v > ATTRIBUTE_MAX_BYTE) v = ATTRIBUTE_MAX_BYTE;
+        rec[ATTRIBUTE_OFFSET + i] = v;
+      }
+      edited++;
+    }
+    return { records: out, edited: edited };
+  }
+
+  /* ------------------------------------------------------------------ *
    * Data.ssx framing: trailer, CRC16, signature                         *
    * ------------------------------------------------------------------ *
    * A game written Data.ssx is 39,797 bytes: 39,777 bytes of data plus
@@ -691,19 +765,32 @@
    *   record that carries a real attribute block before the transform
    *   (see applyMaxAttributes). With no options, or with the option
    *   off, the output is exactly the plain conversion.
+   *   { attributeValues: [...] } writes chosen attribute values per
+   *   record before the transform (see applyAttributeValues); this
+   *   is what the save editor page uses. Values equal to the ones
+   *   already in the save reproduce the plain conversion byte for
+   *   byte.
    *
    * Returns { files: [{path, data}], profileName, saveId, warnings,
-   * attributesMaxed } where attributesMaxed is how many records the
-   * max attributes option treated (0 when the option is off).
+   * attributesMaxed, attributesEdited } where attributesMaxed is
+   * how many records the max attributes option treated (0 when the
+   * option is off) and attributesEdited how many records the
+   * attributeValues option wrote (0 when it is absent).
    */
   function buildXboxSave(input, options) {
     var parsed = parseGci(input);
     var records = parsed.records;
     var attributesMaxed = 0;
+    var attributesEdited = 0;
     if (options && options.maxAttributes) {
       var applied = applyMaxAttributes(records);
       records = applied.records;
       attributesMaxed = applied.maxed;
+    }
+    if (options && options.attributeValues) {
+      var appliedEdits = applyAttributeValues(records, options.attributeValues);
+      records = appliedEdits.records;
+      attributesEdited = appliedEdits.edited;
     }
     var dataSsx = buildDataSsx(transformRecords(records));
     var saveName = saveNameFor(parsed.profileName);
@@ -724,7 +811,8 @@
       saveName: saveName,
       saveId: saveId,
       warnings: parsed.warnings,
-      attributesMaxed: attributesMaxed
+      attributesMaxed: attributesMaxed,
+      attributesEdited: attributesEdited
     };
   }
 
@@ -924,6 +1012,8 @@
     transformRecord: transformRecord,
     transformRecords: transformRecords,
     applyMaxAttributes: applyMaxAttributes,
+    getRiders: getRiders,
+    applyAttributeValues: applyAttributeValues,
     buildXboxSave: buildXboxSave,
     buildDataSsx: buildDataSsx,
     crc16SaveData: crc16SaveData,
@@ -942,6 +1032,8 @@
       NAME_LENGTH: NAME_LENGTH,
       ATTRIBUTE_OFFSET: ATTRIBUTE_OFFSET,
       ATTRIBUTE_MAX_BYTE: ATTRIBUTE_MAX_BYTE,
+      ATTRIBUTE_MIN_BYTE: ATTRIBUTE_MIN_BYTE,
+      ATTRIBUTE_NAMES: ATTRIBUTE_NAMES,
       MONEY_OFFSET: MONEY_OFFSET,
       TITLE_ID: TITLE_ID
     }

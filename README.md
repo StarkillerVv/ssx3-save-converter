@@ -8,6 +8,12 @@ the original Xbox version and by SSX3NX, the Switch port built on it.
 The conversion runs entirely on the page, in your browser. No file is
 uploaded anywhere.
 
+**Save editor:** https://starkillervv.github.io/ssx3-save-converter/editor.html
+opens a GameCube career save, lets you set each rider's 7 attributes
+individually, and exports through the same converter. It writes only
+the proven attribute field; money and peak unlocks are not editable,
+because their fields are not proven (see FORMAT.md).
+
 ## Status: hardware tested
 
 The save framing (folder id, meta files, sizes, trailer, CRC16 and
@@ -55,7 +61,9 @@ that build keeps its saves.
 ## Files in this repo
 
 - `index.html` - the converter page (GitHub Pages).
-- `converter.js` - the whole conversion, shared by the page and the
+- `editor.html` - the save editor page: per rider attribute editing,
+  exporting through the same converter code.
+- `converter.js` - the whole conversion, shared by the pages and the
   tests. No dependencies.
 - `FORMAT.md` - the format notes: verified offsets, the transform, and
   the known unknowns.
@@ -64,6 +72,14 @@ that build keeps its saves.
 
 ```
 node test/convert.test.mjs /path/to/your-save.gci
+```
+
+- `test/editor.test.mjs` - the editor harness: it round trips a .gci
+  through the editor's read and write paths and proves an unedited
+  export is byte for byte the plain conversion:
+
+```
+node test/editor.test.mjs /path/to/your-save.gci
 ```
 
 No save files are stored in this repo.

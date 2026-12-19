@@ -401,7 +401,12 @@ the samples (Xbox offsets are GameCube minus 4):
   byte to attribute name order follows the FAQ listing
   (Acceleration, Edging, Speed, Spin, Stability, Toughness,
   Tricks) and is probable only; buying one named 0.2 increment in
-  the port and diffing settles it.
+  the port and diffing settles it. The save editor page
+  (editor.html, added 2026-12-19) edits these bytes per rider and
+  exports through the converter; its harness
+  (test/editor.test.mjs) proves an unedited export is byte for
+  byte the plain conversion, and an edited one moves only the
+  edited attribute blocks plus the CRC dword and the signature.
 - **The converter's max attributes option.** The converter page
   offers this edit as a checkbox, off by default: it writes 0x37
   (55, attribute 11.0) into all 7 attribute bytes of every record
@@ -427,12 +432,35 @@ the samples (Xbox offsets are GameCube minus 4):
   fresh port save. The leading assignment is current money at
   +0xE24 and lifetime earnings or career score at +0xE3C. Two port
   saves bracketing one known earn or spend settle the assignment.
+  A dedicated diff on 2026-12-19, run to decide whether the save
+  editor could offer money editing, sharpened the pair but did
+  not settle it. What the diff proves: +3620 and +3644 are the
+  only two money scale dwords in the tail block (every other
+  dword there is a small counter); both are zero in the unused
+  slot and throughout the fresh port save, and money scale in
+  every played record of the three progressed saves; and the
+  +3644 value appears verbatim as one entry of the same record's
+  26 entry grid in every played record checked (16 of 16 across
+  the two GameCube samples, and the Datel played record shows
+  the same duplication at its grid entry +2988), which the +3620
+  value never does, so +3644 is a cumulative total mirrored into
+  the stats grid. What it does not prove: no sample and no tester
+  report records an independently known money balance for any
+  record, so no offset can be checked against a known value; the
+  first GameCube sample's records 2, 3 and 7 carry +3620 around
+  17,000 to 20,000 with +3644 at zero, which the lifetime
+  earnings reading does not explain; and which of the pair the
+  game spends from is exactly what a bracketing sample would
+  settle. Verdict: the save editor does not write either field.
 - **Probable: the 88 entry bitfield array.** Xbox +0x124, 4 byte
   stride, first byte of each entry, bit reversed relative to the
   GameCube form at +0x128. Proven progress bearing (played riders
   set extra bits); what each entry indexes is unknown. Completing
   one named event in the port and diffing against the fresh
-  baseline settles individual entries.
+  baseline settles individual entries. The save editor leaves
+  this array untouched: with no per entry meaning proven, any
+  write to it (a peak unlock toggle, for example) would be a
+  guess.
 - **The 26 entry grid.** GameCube +2784..+2992 (Xbox +2780), 26
   entries of 8 bytes: an empty entry is `00 FF` then six zero
   bytes, identical on both platforms. (This span was previously
@@ -525,5 +553,9 @@ the samples (Xbox offsets are GameCube minus 4):
 
 The first real test happened on 2026-12-18 and the game crashed;
 the corrected build loaded on 2026-12-19 with one defect (peaks 2
-and 3 locked). The build described above, with the +640..+656
-block fixed, is what now awaits its test.
+and 3 locked). The build with the +640..+656 block fixed was load
+tested the same day and confirmed in game: the save loads, all
+peaks are unlocked and playable, and the options save carries
+its records over. The save editor (editor.html) was added on
+2026-12-19 on top of the proven attribute field; see "Save edit
+possibilities" for what it writes and what it refuses to write.

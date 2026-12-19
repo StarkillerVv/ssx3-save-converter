@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSX 3 Save Editor - Rider Attributes</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem 1rem 4rem;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #101418; color: #e8ecef; line-height: 1.55;
+  }
+  main { max-width: 44rem; margin: 0 auto; }
+  h1 { font-size: 1.7rem; margin: 0 0 0.25rem; }
+  h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
+  p, li { color: #c9d1d9; }
+  .sub { color: #8b98a5; margin-top: 0; }
+  .warn {
+    border: 1px solid #8a6d1d; background: #241d08; color: #f0d48a;
+    border-radius: 8px; padding: 0.75rem 1rem; margin: 1.25rem 0;
+  }
+  .warn p { color: #f0d48a; margin: 0.25rem 0; }
+  #drop {
+    border: 2px dashed #3d444d; border-radius: 10px; padding: 2.2rem 1rem;
+    text-align: center; color: #8b98a5; cursor: pointer; margin: 1.5rem 0 1rem;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  #drop.over { border-color: #58a6ff; background: #16202c; color: #e8ecef; }
+  #drop strong { color: #e8ecef; }
+  button {
+    font: inherit; padding: 0.6rem 1.4rem; border-radius: 8px; border: 0;
+    background: #1f6feb; color: #fff; cursor: pointer;
+  }
+  button:disabled { background: #30363d; color: #8b98a5; cursor: default; }
+  button.small {
+    padding: 0.3rem 0.8rem; font-size: 0.9rem; background: #21262d;
+    border: 1px solid #3d444d; color: #c9d1d9;
+  }
+  #status { margin-top: 1rem; white-space: pre-wrap; font-size: 0.95rem; }
+  #status .err { color: #ff7b72; }
+  #status .ok { color: #3fb950; }
+  #status .note { color: #d29922; }
+  fieldset.rider {
+    border: 1px solid #3d444d; border-radius: 10px;
+    padding: 1rem 1.1rem 1.1rem; margin: 1.25rem 0;
+  }
+  fieldset.rider legend { padding: 0 0.4rem; color: #e8ecef; font-weight: 600; }
+  fieldset.rider.unused { opacity: 0.55; }
+  .rider-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.5rem;
+  }
+  .rider-head .tag { color: #8b98a5; font-size: 0.9rem; }
+  .attr {
+    display: grid; grid-template-columns: 8.5rem 1fr 3.2rem;
+    align-items: center; gap: 0.75rem; margin: 0.45rem 0;
+  }
+  .attr label { color: #c9d1d9; }
+  .attr output { text-align: right; font-variant-numeric: tabular-nums; color: #e8ecef; }
+  .attr input[type="range"] { width: 100%; accent-color: #1f6feb; }
+  code { background: #1c2128; padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+  a { color: #58a6ff; }
+  footer { margin-top: 3rem; color: #8b98a5; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SSX 3 Save Editor</h1>
+  <p class="sub">Edit rider attributes in a GameCube (.gci) career save, then export it as an Xbox / SSX3NX save. Runs entirely in your browser: your save file is never uploaded anywhere. Just converting a save instead? Use the <a href="index.html">save converter</a>.</p>
+
+  <div class="warn">
+    <p><strong>Back up your existing Xbox / SSX3NX save first.</strong> Do not overwrite the only copy of a save you care about. The export below is built by the same converter code as the converter page, with the trailer, CRC and signature the game itself writes, and the conversion is confirmed working in the game as of 2026-12-19.</p>
+  </div>
+
+  <div id="drop" tabindex="0" role="button" aria-label="Choose a .gci file">
+    <strong>Drop a GameCube career save (.gci) here</strong><br>or click to pick one
+    <input type="file" id="file" accept=".gci" hidden>
+  </div>
+  <div id="status" aria-live="polite"></div>
+
+  <div id="riders"></div>
+
+  <p>
+    <button id="export" disabled>Export the edited save (.zip)</button>
+    <button id="maxall" class="small" disabled>Max every rider</button>
+    <button id="resetall" class="small" disabled>Reset all changes</button>
+  </p>
+
+  <h2>What this editor can change, and what it cannot</h2>
+  <p>Each rider record carries 7 attribute bytes, one per attribute, stored as the attribute value times 5. That field is fully mapped and proven: its offset, its legal range (1.0 to 11.0, in 0.2 steps) and its byte treatment in the conversion are all verified against saves written by SSX3NX itself, and setting every byte to the maximum is the same edit the converter's max attributes option already ships. The sliders above write only those bytes; everything else in the save goes through the plain conversion untouched, so an export with no changes is byte for byte the plain conversion.</p>
+  <p>The attribute names are in the order the game's FAQ lists them (Acceleration, Edging, Speed, Spin, Stability, Toughness, Tricks). That byte to name order is probable, not proven; if one slider moves a different attribute in game than its label says, the order is what is off, and a report of which one moved would settle it.</p>
+  <p>Money and peak unlocks are deliberately not editable here. The money fields in the record tail are identified only to the level of a probable pair of counters, and no sample pins which one the game spends from; the progress table behind the peak unlocks is proven to carry progress, but which entry belongs to which peak is not known. This editor never writes a field that is not proven. The full evidence, including what was ruled out, is in <a href="https://github.com/StarkillerVv/ssx3-save-converter/blob/main/FORMAT.md">FORMAT.md</a> in the <a href="https://github.com/StarkillerVv/ssx3-save-converter">source repo</a>.</p>
+  <p>Records that hold no rider (unused slots) are shown greyed out and are never written to.</p>
+
+  <h2>How to use the result</h2>
+  <p>The download is a zip containing a <code>UDATA/4541003c/...</code> folder tree, the same layout the converter produces. Unzip it and copy the UDATA folder into the game folder on your SD card, so the save ends up at switch/ssx3nx/game/UDATA/4541003c/&lt;save id&gt;/ with Data.ssx, SaveMeta.xbx and SaveImage.xbx inside it. Keep your backup until you have seen the edited save load in the game.</p>
+
+  <footer>
+    <p>Unofficial fan tool. Not affiliated with EA. SSX is a trademark of Electronic Arts. No game data or save data is included in this page; bring your own save and your own copy of the game.</p>
+  </footer>
+</main>
+
+<script src="converter.js"></script>
+<script>
+(function () {
+  var C = window.SSX3Converter;
+  var NAMES = C.constants.ATTRIBUTE_NAMES;
+  var MIN = C.constants.ATTRIBUTE_MIN_BYTE;   // 5  = 1.0
+  var MAX = C.constants.ATTRIBUTE_MAX_BYTE;   // 55 = 11.0
+
+  var drop = document.getElementById('drop');
+  var fileInput = document.getElementById('file');
+  var status = document.getElementById('status');
+  var ridersDiv = document.getElementById('riders');
+  var exportBtn = document.getElementById('export');
+  var maxAllBtn = document.getElementById('maxall');
+  var resetAllBtn = document.getElementById('resetall');
+
+  var currentBytes = null;
+  var original = null;   // getRiders() result for the loaded file
+  var sliders = [];      // sliders[r] = [7 range inputs] or null
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function setStatus(html) { status.innerHTML = html; }
+  function fmt(stored) { return (stored / 5).toFixed(1); }
+
+  function currentEdits() {
+    var edits = [];
+    for (var r = 0; r < sliders.length; r++) {
+      if (!sliders[r]) { edits.push(null); continue; }
+      var vals = [];
+      for (var i = 0; i < 7; i++) vals.push(Number(sliders[r][i].value));
+      edits.push(vals);
+    }
+    return edits;
+  }
+
+  function refreshButtons() {
+    var on = !!currentBytes;
+    exportBtn.disabled = !on;
+    maxAllBtn.disabled = !on;
+    resetAllBtn.disabled = !on;
+  }
+
+  function renderRiders(info) {
+    ridersDiv.innerHTML = '';
+    sliders = [];
+    info.riders.forEach(function (rider) {
+      var fs = document.createElement('fieldset');
+      fs.className = 'rider' + (rider.editable ? '' : ' unused');
+      var legend = document.createElement('legend');
+      legend.textContent = 'Rider ' + (rider.index + 1);
+      fs.appendChild(legend);
+
+      var head = document.createElement('div');
+      head.className = 'rider-head';
+      var tag = document.createElement('span');
+      tag.className = 'tag';
+      if (!rider.editable) {
+        tag.textContent = 'Unused slot, not editable';
+      } else if (rider.index === 0) {
+        tag.textContent = 'Profile record (' + info.profileName + ')';
+      } else {
+        tag.textContent = 'Record ' + (rider.index + 1) + ' of ' + info.riders.length;
+      }
+      head.appendChild(tag);
+      if (rider.editable) {
+        var btns = document.createElement('span');
+        var maxBtn = document.createElement('button');
+        maxBtn.className = 'small';
+        maxBtn.textContent = 'Max this rider';
+        maxBtn.addEventListener('click', function () { setRider(rider.index, MAX); });
+        var resetBtn = document.createElement('button');
+        resetBtn.className = 'small';
+        resetBtn.textContent = 'Reset';
+        resetBtn.addEventListener('click', function () { setRider(rider.index, null); });
+        btns.appendChild(maxBtn);
+        btns.appendChild(document.createTextNode(' '));
+        btns.appendChild(resetBtn);
+        head.appendChild(btns);
+      }
+      fs.appendChild(head);
+
+      if (rider.editable) {
+        var inputs = [];
+        rider.attributes.forEach(function (stored, i) {
+          var row = document.createElement('div');
+          row.className = 'attr';
+          var label = document.createElement('label');
+          label.textContent = NAMES[i];
+          label.htmlFor = 'attr-' + rider.index + '-' + i;
+          var input = document.createElement('input');
+          input.type = 'range';
+          input.min = MIN; input.max = MAX; input.step = 1;
+          input.value = stored;
+          input.id = 'attr-' + rider.index + '-' + i;
+          var out = document.createElement('output');
+          out.textContent = fmt(stored);
+          input.addEventListener('input', function () { out.textContent = fmt(Number(input.value)); });
+          row.appendChild(label);
+          row.appendChild(input);
+          row.appendChild(out);
+          fs.appendChild(row);
+          inputs.push(input);
+        });
+        sliders[rider.index] = inputs;
+      } else {
+        sliders[rider.index] = null;
+      }
+      ridersDiv.appendChild(fs);
+    });
+  }
+
+  function setRider(r, value) {
+    if (!sliders[r]) return;
+    for (var i = 0; i < 7; i++) {
+      var v = value === null ? original.riders[r].attributes[i] : value;
+      sliders[r][i].value = v;
+      sliders[r][i].dispatchEvent(new Event('input'));
+    }
+  }
+
+  function handleFile(file) {
+    currentBytes = null;
+    original = null;
+    sliders = [];
+    ridersDiv.innerHTML = '';
+    refreshButtons();
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var bytes = new Uint8Array(reader.result);
+        var info = C.getRiders(bytes);
+        currentBytes = bytes;
+        original = info;
+        renderRiders(info);
+        var lines = [];
+        lines.push('<span class="ok">Valid SSX 3 GameCube career save.</span>');
+        lines.push('Profile name: ' + escapeHtml(info.profileName) +
+          '. Adjust the sliders, then export. Records with no rider are left alone.');
+        info.warnings.forEach(function (w) {
+          lines.push('<span class="note">Note: ' + escapeHtml(w) + '</span>');
+        });
+        setStatus(lines.join('\n'));
+        refreshButtons();
+      } catch (err) {
+        setStatus('<span class="err">' + escapeHtml(err.message) + '</span>');
+      }
+    };
+    reader.onerror = function () {
+      setStatus('<span class="err">Could not read that file.</span>');
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  drop.addEventListener('click', function () { fileInput.click(); });
+  drop.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+  });
+  fileInput.addEventListener('change', function () { handleFile(fileInput.files[0]); });
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+  });
+  drop.addEventListener('drop', function (e) {
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    handleFile(file);
+  });
+
+  maxAllBtn.addEventListener('click', function () {
+    for (var r = 0; r < sliders.length; r++) setRider(r, MAX);
+  });
+  resetAllBtn.addEventListener('click', function () {
+    for (var r = 0; r < sliders.length; r++) setRider(r, null);
+  });
+
+  exportBtn.addEventListener('click', function () {
+    if (!currentBytes) return;
+    var info = C.buildXboxSave(currentBytes, { attributeValues: currentEdits() });
+    var zip = C.makeZip(info.files);
+    var blob = new Blob([zip], { type: 'application/zip' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'ssx3-xbox-save-edited.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    setStatus('<span class="ok">Downloaded ssx3-xbox-save-edited.zip.</span> Unzip it and copy the UDATA folder into your port or recomp save location. Keep your backup until the save has loaded in the game.');
+  });
+})();
+</script>
+</body>
+</html>
