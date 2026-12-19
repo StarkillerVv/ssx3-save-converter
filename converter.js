@@ -575,6 +575,159 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Save editor support: Xbox saves (UDATA zip and bare Data.ssx)      *
+   * ------------------------------------------------------------------ *
+   * Players get their save from the port, not from a GameCube, so the
+   * editor also accepts the Xbox save itself: the UDATA zip exactly
+   * as the converter produces it, or a bare Data.ssx. The Xbox rider
+   * records are the GameCube records shifted 4 bytes earlier (see the
+   * transform), and the attribute block sits inside the span the
+   * transform copies byte for byte, so the Xbox attribute block is at
+   * record +0xBEB where the GameCube one is at +0xBEF. Measured
+   * against the paired Steve samples (his GameCube save and the
+   * converted Xbox zip of it), the 7 attribute bytes read from the
+   * Xbox save equal the GameCube reads in all ten records, including
+   * the partially upgraded record 8 (35, 35, 30, 35, 35, 34, 35).
+   *
+   * Editing is in place on the Xbox records: only the edited
+   * attribute bytes change, then the CRC16 dword and the signature
+   * are recomputed with the same proven construction buildDataSsx
+   * uses. Nothing is routed through a GameCube round trip. An
+   * unedited export is byte for byte the input Data.ssx.
+   *
+   * Slot rule difference, stated plainly: the GameCube unused slot
+   * marker (FF FF FF FF at the head of the name field) has no Xbox
+   * counterpart. The transform writes zeros there, and game written
+   * Xbox saves carry zeros in that field for every record but record
+   * 0, so on the Xbox side a never started slot is indistinguishable
+   * from a started default one. The Xbox slot rule is therefore the
+   * half of the GameCube rule that exists on this platform: a record
+   * is editable when its attribute block is not all zero. In the
+   * Steve save that makes his never started record 4 (all default
+   * 1.0 attributes) editable on the Xbox side, where the GameCube
+   * side leaves it alone. The block it would write to is a real
+   * attribute block carrying the game's own default values, and the
+   * values written are clamped to the same legal 5..55 range.
+   */
+
+  var XBOX_ATTRIBUTE_OFFSET = ATTRIBUTE_OFFSET - 4; // 0xBEB
+  var DATA_SS_FILE_SIZE = 39777 + 20; // data + signature = 39,797
+
+  function xboxRecordCarriesAttributes(data, recOff) {
+    for (var i = 0; i < 7; i++) {
+      if (data[recOff + XBOX_ATTRIBUTE_OFFSET + i] !== 0) return true;
+    }
+    return false;
+  }
+
+  /*
+   * Validate a career Data.ssx (39,797 bytes) and report its profile
+   * name and warnings. The integrity checks are the proven ones: the
+   * CRC16 residue over the 39,777 data bytes is zero, and at least 8
+   * of the 10 records carry an attribute block inside the legal
+   * 5..55 range (the anchor that keeps an Options save or a random
+   * file of the right size from being accepted). The signature is
+   * checked against the zero key construction the port uses; a save
+   * signed with the retail Xbox key (a Datel package, say) fails
+   * that check, which is reported as a warning, not an error: the
+   * records are the same layout, and an export is re-signed the way
+   * the port expects. Throws on a file that is not a career Data.ssx.
+   */
+  function parseDataSsx(input) {
+    var bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (bytes.length === 2656) {
+      throw new Error('This Data.ssx is 2,656 bytes, the size of the SSX 3 Options save. The editor edits the career save (39,797 bytes), not the options save.');
+    }
+    if (bytes.length !== DATA_SS_FILE_SIZE) {
+      throw new Error('A career Data.ssx is ' + DATA_SS_FILE_SIZE + ' bytes; this file is ' + bytes.length + ' bytes.');
+    }
+    if (crc16SaveData(bytes, DATA_SS_SIZE) !== 0) {
+      throw new Error('The Data.ssx checksum does not verify (CRC16 residue is not zero). The file looks damaged or is not an SSX 3 career save.');
+    }
+    var anchored = 0;
+    for (var r = 0; r < RECORD_COUNT; r++) {
+      var ok = true;
+      for (var i = 0; i < 7; i++) {
+        var v = bytes[r * RECORD_SIZE + XBOX_ATTRIBUTE_OFFSET + i];
+        if (v < ATTRIBUTE_MIN_BYTE || v > ATTRIBUTE_MAX_BYTE) { ok = false; break; }
+      }
+      if (ok) anchored++;
+    }
+    if (anchored < 8) {
+      throw new Error('Could not locate the SSX 3 rider records in this Data.ssx (attribute anchors not found). The file may be corrupt or not an SSX 3 career save.');
+    }
+    var warnings = [];
+    var sig = hmacSha1(new Uint8Array(16), bytes.subarray(0, DATA_SS_SIZE));
+    var sigOk = true;
+    for (var s = 0; s < SIGNATURE_SIZE; s++) {
+      if (bytes[DATA_SS_SIZE + s] !== sig[s]) { sigOk = false; break; }
+    }
+    if (!sigOk) {
+      warnings.push('The save signature does not verify under the construction the port uses (this is normal for a save signed with the retail Xbox key, for example a Datel package). Editing still works; the export is re-signed the way the port expects.');
+    }
+    var profileName = asciiAt(bytes, 0, 12) || 'PLAYER 1';
+    return { profileName: profileName, warnings: warnings, dataSsx: bytes };
+  }
+
+  // Like getRiders, but for an Xbox Data.ssx. Returns
+  // { profileName, warnings, riders } with the same rider shape.
+  function getXboxRiders(input) {
+    var parsed = parseDataSsx(input);
+    var riders = [];
+    for (var r = 0; r < RECORD_COUNT; r++) {
+      var recOff = r * RECORD_SIZE;
+      var attrs = [];
+      for (var i = 0; i < 7; i++) attrs.push(parsed.dataSsx[recOff + XBOX_ATTRIBUTE_OFFSET + i]);
+      riders.push({
+        index: r,
+        editable: xboxRecordCarriesAttributes(parsed.dataSsx, recOff),
+        attributes: attrs
+      });
+    }
+    return { profileName: parsed.profileName, warnings: parsed.warnings, riders: riders };
+  }
+
+  // Recompute the CRC16 dword and the signature of a Data.ssx in a
+  // copy, leaving every other byte (records and trailer alike)
+  // exactly as the input carries it. Returns the copy.
+  function resealDataSsx(input) {
+    var out = new Uint8Array(input instanceof Uint8Array ? input : new Uint8Array(input));
+    var crc = crc16SaveData(out, 39773);
+    out[39773] = crc & 0xFF;
+    out[39774] = (crc >> 8) & 0xFF;
+    out[39775] = 0;
+    out[39776] = 0;
+    var sig = hmacSha1(new Uint8Array(16), out.subarray(0, DATA_SS_SIZE));
+    out.set(sig, DATA_SS_SIZE);
+    return out;
+  }
+
+  // Apply chosen attribute values to a copy of a Data.ssx, in place
+  // on the Xbox records, then reseal. `edits` follows the same
+  // contract as applyAttributeValues. Returns { dataSsx, edited }.
+  // The input array is never modified.
+  function applyXboxAttributeValues(input, edits) {
+    var parsed = parseDataSsx(input);
+    var out = new Uint8Array(parsed.dataSsx);
+    var edited = 0;
+    for (var r = 0; r < RECORD_COUNT; r++) {
+      var vals = edits ? edits[r] : null;
+      if (!vals) continue;
+      var recOff = r * RECORD_SIZE;
+      if (!xboxRecordCarriesAttributes(out, recOff)) continue;
+      for (var i = 0; i < 7; i++) {
+        var v = Math.round(Number(vals[i]));
+        if (!isFinite(v)) v = out[recOff + XBOX_ATTRIBUTE_OFFSET + i];
+        if (v < ATTRIBUTE_MIN_BYTE) v = ATTRIBUTE_MIN_BYTE;
+        if (v > ATTRIBUTE_MAX_BYTE) v = ATTRIBUTE_MAX_BYTE;
+        out[recOff + XBOX_ATTRIBUTE_OFFSET + i] = v;
+      }
+      edited++;
+    }
+    return { dataSsx: resealDataSsx(out), edited: edited };
+  }
+
+  /* ------------------------------------------------------------------ *
    * Data.ssx framing: trailer, CRC16, signature                         *
    * ------------------------------------------------------------------ *
    * A game written Data.ssx is 39,797 bytes: 39,777 bytes of data plus
@@ -1002,6 +1155,114 @@
     return out;
   }
 
+  /* ------------------------------------------------------------------ *
+   * Minimal ZIP reader (stored entries)                                *
+   * ------------------------------------------------------------------ *
+   * Reads the zips the converter itself produces (stored entries, no
+   * compression), which is also the shape of the save zip a player
+   * brings from the port when it was packed without compression.
+   * Directory entries are skipped. An entry stored with a compression
+   * method is reported by readZipEntries with its method and its raw
+   * (still compressed) bytes; zipEntryBytes refuses it with a clear
+   * message, and the editor page inflates such entries in the
+   * browser when it can.
+   */
+
+  function readZipEntries(input) {
+    var bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var eocd = -1;
+    for (var i = bytes.length - 22; i >= 0; i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('Not a zip file (no end of central directory found).');
+    var count = dv.getUint16(eocd + 10, true);
+    var p = dv.getUint32(eocd + 16, true);
+    var entries = [];
+    for (var n = 0; n < count; n++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) {
+        throw new Error('Damaged zip file (central directory entry ' + n + ' is malformed).');
+      }
+      var method = dv.getUint16(p + 10, true);
+      var size = dv.getUint32(p + 24, true);
+      var nameLen = dv.getUint16(p + 28, true);
+      var extraLen = dv.getUint16(p + 30, true);
+      var commentLen = dv.getUint16(p + 32, true);
+      var localOff = dv.getUint32(p + 42, true);
+      var name = asciiAt(bytes, p + 46, nameLen);
+      var lNameLen = dv.getUint16(localOff + 26, true);
+      var lExtraLen = dv.getUint16(localOff + 28, true);
+      var dataStart = localOff + 30 + lNameLen + lExtraLen;
+      if (name.charAt(name.length - 1) !== '/') {
+        entries.push({
+          name: name,
+          method: method,
+          data: bytes.subarray(dataStart, dataStart + size)
+        });
+      }
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return entries;
+  }
+
+  // The plain bytes of one zip entry. Stored entries only.
+  function zipEntryBytes(entry) {
+    if (entry.method === 0) return entry.data;
+    throw new Error('The zip entry "' + entry.name + '" is compressed (method ' + entry.method + '), and this reader only handles stored entries. Re-zip the save without compression, or drop the Data.ssx file itself instead.');
+  }
+
+  /*
+   * Locate and validate the career Data.ssx inside a list of files
+   * ({path, data}, the shape buildXboxSave returns and readZipEntries
+   * produces). Returns { files, dataSsxPath, dataSsx, profileName,
+   * saveId, warnings }. saveId is the UDATA save folder name when the
+   * path carries one, else null.
+   */
+  function parseXboxSaveFiles(files) {
+    var found = null;
+    for (var i = 0; i < files.length; i++) {
+      var path = files[i].path || files[i].name;
+      if (path === 'Data.ssx' || /\/Data\.ssx$/.test(path)) { found = { path: path, data: files[i].data }; break; }
+    }
+    if (!found) {
+      throw new Error('No Data.ssx found in this zip. An SSX 3 Xbox save zip contains UDATA/4541003c/<save id>/Data.ssx.');
+    }
+    var parsed = parseDataSsx(found.data);
+    var m = /UDATA\/4541003c\/([0-9A-Fa-f]{12})\/Data\.ssx$/.test(found.path)
+      ? /UDATA\/4541003c\/([0-9A-Fa-f]{12})\/Data\.ssx$/.exec(found.path) : null;
+    return {
+      files: files,
+      dataSsxPath: found.path,
+      dataSsx: found.data,
+      profileName: parsed.profileName,
+      saveId: m ? m[1].toUpperCase() : null,
+      warnings: parsed.warnings
+    };
+  }
+
+  // Parse an Xbox save zip (stored entries) in one call.
+  function parseXboxZip(input) {
+    var entries = readZipEntries(input);
+    var files = [];
+    for (var i = 0; i < entries.length; i++) {
+      files.push({ path: entries[i].name, data: zipEntryBytes(entries[i]) });
+    }
+    return parseXboxSaveFiles(files);
+  }
+
+  // A copy of a files list with one entry's data replaced; the other
+  // entries keep their data untouched. Used to package an edited
+  // Data.ssx back into the zip it came from.
+  function replaceFileData(files, path, data) {
+    var out = [];
+    for (var i = 0; i < files.length; i++) {
+      var p = files[i].path || files[i].name;
+      if (p === path) out.push({ path: p, data: data });
+      else out.push(files[i]);
+    }
+    return out;
+  }
+
   /* ------------------------------------------------------------------ */
 
   return {
@@ -1014,6 +1275,15 @@
     applyMaxAttributes: applyMaxAttributes,
     getRiders: getRiders,
     applyAttributeValues: applyAttributeValues,
+    parseDataSsx: parseDataSsx,
+    getXboxRiders: getXboxRiders,
+    applyXboxAttributeValues: applyXboxAttributeValues,
+    resealDataSsx: resealDataSsx,
+    readZipEntries: readZipEntries,
+    zipEntryBytes: zipEntryBytes,
+    parseXboxZip: parseXboxZip,
+    parseXboxSaveFiles: parseXboxSaveFiles,
+    replaceFileData: replaceFileData,
     buildXboxSave: buildXboxSave,
     buildDataSsx: buildDataSsx,
     crc16SaveData: crc16SaveData,
@@ -1031,6 +1301,8 @@
       NAME_OFFSET: NAME_OFFSET,
       NAME_LENGTH: NAME_LENGTH,
       ATTRIBUTE_OFFSET: ATTRIBUTE_OFFSET,
+      XBOX_ATTRIBUTE_OFFSET: XBOX_ATTRIBUTE_OFFSET,
+      DATA_SS_FILE_SIZE: DATA_SS_FILE_SIZE,
       ATTRIBUTE_MAX_BYTE: ATTRIBUTE_MAX_BYTE,
       ATTRIBUTE_MIN_BYTE: ATTRIBUTE_MIN_BYTE,
       ATTRIBUTE_NAMES: ATTRIBUTE_NAMES,

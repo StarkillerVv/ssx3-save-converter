@@ -60,11 +60,15 @@ that build keeps its saves.
 
 ## Files in this repo
 
-- `index.html` - the converter page (GitHub Pages).
-- `editor.html` - the save editor page: per rider attribute editing,
-  exporting through the same converter code.
+- `index.html` - the converter page (GitHub Pages), with the Xbox
+  save editor at the bottom of the page.
+- `editor.html` - the save editor page: per rider attribute editing
+  for GameCube (.gci) and Xbox (save zip or bare Data.ssx) career
+  saves, exporting through the same converter code.
 - `converter.js` - the whole conversion, shared by the pages and the
   tests. No dependencies.
+- `editor.js` - the save editor widget, shared by editor.html and
+  the bottom of index.html so both run the one implementation.
 - `FORMAT.md` - the format notes: verified offsets, the transform, and
   the known unknowns.
 - `test/convert.test.mjs` - a Node test harness. It converts a .gci you
@@ -80,6 +84,15 @@ node test/convert.test.mjs /path/to/your-save.gci
 
 ```
 node test/editor.test.mjs /path/to/your-save.gci
+```
+
+- `test/xbox-editor.test.mjs` - the Xbox editor harness: it reads
+  the converted zip of the same .gci and proves the Xbox attribute
+  reads match the GameCube reads record for record, and that an
+  unedited Xbox export is byte for byte the input:
+
+```
+node test/xbox-editor.test.mjs /path/to/your-save.gci
 ```
 
 No save files are stored in this repo.

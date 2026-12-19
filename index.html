@@ -43,6 +43,39 @@
   #status .err { color: #ff7b72; }
   #status .ok { color: #3fb950; }
   #status .note { color: #d29922; }
+  .editor-drop {
+    border: 2px dashed #3d444d; border-radius: 10px; padding: 2.2rem 1rem;
+    text-align: center; color: #8b98a5; cursor: pointer; margin: 1.5rem 0 1rem;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .editor-drop.over { border-color: #58a6ff; background: #16202c; color: #e8ecef; }
+  .editor-drop strong { color: #e8ecef; }
+  button.small {
+    padding: 0.3rem 0.8rem; font-size: 0.9rem; background: #21262d;
+    border: 1px solid #3d444d; color: #c9d1d9;
+  }
+  .editor-status { margin-top: 1rem; white-space: pre-wrap; font-size: 0.95rem; }
+  .editor-status .err { color: #ff7b72; }
+  .editor-status .ok { color: #3fb950; }
+  .editor-status .note { color: #d29922; }
+  fieldset.rider {
+    border: 1px solid #3d444d; border-radius: 10px;
+    padding: 1rem 1.1rem 1.1rem; margin: 1.25rem 0;
+  }
+  fieldset.rider legend { padding: 0 0.4rem; color: #e8ecef; font-weight: 600; }
+  fieldset.rider.unused { opacity: 0.55; }
+  .rider-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.5rem;
+  }
+  .rider-head .tag { color: #8b98a5; font-size: 0.9rem; }
+  .attr {
+    display: grid; grid-template-columns: 8.5rem 1fr 3.2rem;
+    align-items: center; gap: 0.75rem; margin: 0.45rem 0;
+  }
+  .attr label { color: #c9d1d9; }
+  .attr output { text-align: right; font-variant-numeric: tabular-nums; color: #e8ecef; }
+  .attr input[type="range"] { width: 100%; accent-color: #1f6feb; }
   code { background: #1c2128; padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
   a { color: #58a6ff; }
   footer { margin-top: 3rem; color: #8b98a5; font-size: 0.9rem; }
@@ -72,7 +105,7 @@
   <div id="status" aria-live="polite"></div>
 
   <h2>Save editor</h2>
-  <p>The <a href="editor.html">SSX 3 save editor</a> opens a GameCube career save, lets you set each rider's 7 attributes individually (not just max them), and exports the result through this same converter, with the same trailer, CRC and signature. Money and peak unlocks are not editable there: their fields are not proven, and the editor never writes a field it cannot prove.</p>
+  <p>The <a href="editor.html">SSX 3 save editor</a> opens a career save in either format, a GameCube .gci or the Xbox save itself (the save zip, or a bare Data.ssx), and lets you set each rider's 7 attributes individually (not just max them). GameCube saves export through this same converter, with the same trailer, CRC and signature; Xbox saves are edited in place and re-signed. Money and peak unlocks are not editable there: their fields are not proven, and the editor never writes a field it cannot prove. The same editor also lives at the bottom of this page, set up for the Xbox save you get from the port.</p>
 
   <h2>Ready made example saves</h2>
   <p>These three zips are ready converted saves for the profile "Steve", built from a real GameCube save with this converter. They are here so the conversion can be load tested without converting anything first.</p>
@@ -109,12 +142,32 @@
   </ul>
   <p>The first real test is loading a converted save in the game. If you try it, a report of what happened (loaded, damaged, wrong values) is genuinely useful.</p>
 
+  <h2>Xbox save editor</h2>
+  <p>Already playing on the port? Your save is an Xbox save, so there is nothing to convert first: edit it directly. Drop the save zip (the <code>UDATA</code> folder tree, exactly as the converter above produces it, or the same folder zipped from your card) or a bare <code>Data.ssx</code> from inside the save folder, set each rider's 7 attributes individually, and export. The export is a zip of the same shape as what you dropped, with the edited Data.ssx re-signed the way the port expects and the meta and image files carried over unchanged. A GameCube career save (.gci) works here too and exports through the converter. This is the same editor as the <a href="editor.html">save editor page</a>, running the same code; it only writes the proven attribute bytes, never money or peak unlocks, whose fields are not proven.</p>
+
+  <div class="editor-root">
+    <div class="editor-drop" tabindex="0" role="button" aria-label="Choose a save file">
+      <strong>Drop the port save zip or a bare Data.ssx here</strong><br>or click to pick one (a GameCube .gci works too)
+      <input type="file" class="editor-file" accept=".gci,.zip,.ssx" hidden>
+    </div>
+    <div class="editor-status" aria-live="polite"></div>
+
+    <div class="editor-riders"></div>
+
+    <p>
+      <button class="editor-export" disabled>Export the edited save (.zip)</button>
+      <button class="editor-maxall small" disabled>Max every rider</button>
+      <button class="editor-resetall small" disabled>Reset all changes</button>
+    </p>
+  </div>
+
   <footer>
     <p>Unofficial fan tool. Not affiliated with EA. SSX is a trademark of Electronic Arts. No game data or save data is included in this page; bring your own save and your own copy of the game.</p>
   </footer>
 </main>
 
 <script src="converter.js"></script>
+<script src="editor.js"></script>
 <script>
 (function () {
   var drop = document.getElementById('drop');

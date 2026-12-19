@@ -371,6 +371,19 @@ listed under "Known unknowns".
   what the game gates the peaks on cannot be proven from save
   bytes alone; the deciding test is a hardware load of the
   fixed build, which the tester has offered to run.
+- **The save editor accepts Xbox saves.** Resolved 2026-12-19.
+  The editor originally took only the GameCube .gci, which
+  rejected the very file players have: the Xbox save from the
+  port. It now accepts the UDATA zip exactly as the converter
+  produces it and a bare Data.ssx as well, parses the rider
+  records at the Xbox offsets proven above, edits attributes in
+  place, and reseals with the solved CRC16 and zero key signature
+  construction (no GameCube round trip, so no other byte can
+  move). The same editor widget also sits at the bottom of the
+  converter page (index.html); both pages mount the one shared
+  script (editor.js) over converter.js, so there is a single
+  implementation. Verification is the Xbox harness described
+  under "Save edit possibilities".
 - **The Options save.** The converter converts the options save
   (GameCube settings.ssx) since 2026-12-19. Its container: a
   single 2,640 byte payload at file offset 0x4880 (4 byte leading
@@ -407,6 +420,34 @@ the samples (Xbox offsets are GameCube minus 4):
   (test/editor.test.mjs) proves an unedited export is byte for
   byte the plain conversion, and an edited one moves only the
   edited attribute blocks plus the CRC dword and the signature.
+  Since 2026-12-19 the editor also accepts the Xbox save itself
+  (the UDATA zip exactly as the converter produces it, or a bare
+  Data.ssx), because that is the form players have from the port,
+  and edits the same bytes in place on the Xbox records before
+  resealing. The Xbox record mapping the editor relies on is the
+  transform's minus 4 shift applied to the copied span that
+  carries the attribute block, and it is proven against the paired
+  Steve samples: the 7 attribute bytes read from his converted
+  Xbox save at +0xBEB equal the bytes read from his GameCube save
+  at +0xBEF in all ten records, including the partially upgraded
+  record 8 (35, 35, 30, 35, 35, 34, 35). The Xbox harness
+  (test/xbox-editor.test.mjs) proves an unedited Xbox export is
+  byte for byte the input Data.ssx (and the whole zip, entry for
+  entry), and an edited one moves only the edited attribute
+  blocks plus the CRC dword and the signature, with SaveMeta.xbx
+  and SaveImage.xbx carried over unchanged. One slot rule
+  difference between the platforms, stated plainly: the GameCube
+  editor leaves a never started slot alone on the evidence of its
+  FF FF FF FF name marker, but that marker has no Xbox
+  counterpart (the transform writes zeros there, and game written
+  Xbox saves carry zeros in that field for every record but
+  record 0), so the Xbox side cannot tell a never started slot
+  from a started default one and treats any record carrying a
+  nonzero attribute block as editable. In the Steve save that
+  makes record 4 (never started, all attributes at the 1.0
+  default) editable on the Xbox side only. The block written to
+  is a real attribute block carrying the game's own default
+  values, and writes are clamped to the same legal range.
 - **The converter's max attributes option.** The converter page
   offers this edit as a checkbox, off by default: it writes 0x37
   (55, attribute 11.0) into all 7 attribute bytes of every record
@@ -557,5 +598,8 @@ and 3 locked). The build with the +640..+656 block fixed was load
 tested the same day and confirmed in game: the save loads, all
 peaks are unlocked and playable, and the options save carries
 its records over. The save editor (editor.html) was added on
-2026-12-19 on top of the proven attribute field; see "Save edit
-possibilities" for what it writes and what it refuses to write.
+2026-12-19 on top of the proven attribute field, and later the
+same day it learned to open the Xbox save itself (the UDATA zip
+or a bare Data.ssx) and to sit at the bottom of the converter
+page as well; see "Save edit possibilities" for what it writes
+and what it refuses to write.
